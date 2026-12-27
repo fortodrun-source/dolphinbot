@@ -9,7 +9,13 @@ let extensionSchemaPromise = null;
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (url.pathname === "/health") return json({ ok: true, service: "DolphinHelp", version: "0.5.0" });
+    if (url.pathname === "/health") return json({ ok: true, service: "DolphinHelp", version: "0.6.0" });
+    if (url.pathname === "/app") return Response.redirect(url.origin + "/app/", 302);
+    if (url.pathname.startsWith("/app/")) {
+      if (!env.ASSETS) return new Response("Mini App assets are not configured", { status: 503 });
+      return env.ASSETS.fetch(request);
+    }
+    if (url.pathname === "/api/miniapp/state" || url.pathname === "/api/miniapp/join") return handleMiniAppApi(request, env, url.pathname);
 
     if (url.pathname === "/setup" && request.method === "GET") {
       const page = `<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DolphinHelp setup</title><body style="font:16px system-ui;max-width:560px;margin:48px auto;padding:0 18px"><h2>🐬 DolphinHelp — подключение Telegram</h2><p>Вставь WEBHOOK_SECRET, который сохранён в Cloudflare Secrets. Токен бота сюда вводить не нужно.</p><input id="s" type="password" autocomplete="off" placeholder="WEBHOOK_SECRET" style="width:100%;padding:12px;box-sizing:border-box"><button id="b" style="margin-top:12px;padding:12px 18px">Установить webhook</button><pre id="r" style="white-space:pre-wrap"></pre><script>document.getElementById('b').onclick=async()=>{const r=document.getElementById('r');r.textContent='Подключаю…';try{const x=await fetch('/setup-webhook',{method:'POST',headers:{'content-type':'application/json','X-Setup-Key':document.getElementById('s').value},body:JSON.stringify({url:location.origin+'/telegram'})});r.textContent=await x.text()}catch(e){r.textContent='Ошибка подключения: '+e}}</script></body></html>`;
@@ -118,6 +124,121 @@ function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8" } });
 }
 function now() { return Math.floor(Date.now() / 1000); }
+
+function miniAppJson(data, status = 200) {
+  return new Response(JSON.stringify(data), { status: status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+}
+async function verifyMiniAppInitData(raw, env) {
+  if (!raw || !env.BOT_TOKEN) throw new Error("Telegram session is missing.");
+  const params = new URLSearchParams(raw);
+  const receivedHash = String(params.get("hash") || "").toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(receivedHash)) throw new Error("Invalid Telegram signature.");
+  const checkString = Array.from(params.entries()).filter(([key]) => key !== "hash").sort(([a],[b]) => a.localeCompare(b)).map(([key,value]) => key + "=" + value).join("\n");
+  const encoder = new TextEncoder();
+  const webAppKey = await crypto.subtle.importKey("raw", encoder.encode("WebAppData"), { name:"HMAC", hash:"SHA-256" }, false, ["sign"]);
+  const secretKeyBytes = await crypto.subtle.sign("HMAC", webAppKey, encoder.encode(env.BOT_TOKEN));
+  const signingKey = await crypto.subtle.importKey("raw", secretKeyBytes, { name:"HMAC", hash:"SHA-256" }, false, ["sign"]);
+  const calculated = await crypto.subtle.sign("HMAC", signingKey, encoder.encode(checkString));
+  const calculatedHash = Array.from(new Uint8Array(calculated), byte => byte.toString(16).padStart(2,"0")).join("");
+  if (!safeEqual(receivedHash, calculatedHash)) throw new Error("Telegram signature check failed.");
+  const authDate = Number(params.get("auth_date"));
+  if (!Number.isInteger(authDate) || authDate > now()+60 || now()-authDate > 86400) throw new Error("Telegram session expired. Reopen the Mini App.");
+  let user;
+  try { user = JSON.parse(params.get("user") || "null"); } catch { user = null; }
+  if (!user || !Number.isSafeInteger(Number(user.id)) || Number(user.id)<=0) throw new Error("Telegram user is missing.");
+  return { user:user, startParam:String(params.get("start_param") || "") };
+}
+async function resolveRequiredChannels(env, raw) {
+  const value=String(raw || "").trim();
+  if (!value || /^(нет|нету|пропустить|skip|none|-)$/i.test(value)) return [];
+  const inputs=value.split(/[\s,;]+/).filter(Boolean);
+  if (!inputs.length) return [];
+  if (inputs.length>10) throw new Error("Можно добавить не более 10 обязательных каналов.");
+  const bot=await tg(env,"getMe",{});
+  const ids=[];
+  for (const input of inputs) {
+    if (!/^@[A-Za-z0-9_]{5,32}$/.test(input) && !/^-100[0-9]{5,}$/.test(input)) throw new Error("Укажи @username публичного канала или ID приватного канала вида -1001234567890.");
+    const chat=await tg(env,"getChat",{chat_id:input});
+    if (!["channel","supergroup"].includes(chat.type)) throw new Error(input+" — это не канал или супергруппа.");
+    const botMember=await tg(env,"getChatMember",{chat_id:chat.id,user_id:bot.id});
+    if (!["creator","administrator"].includes(botMember.status)) throw new Error("Сначала добавь бота администратором в "+(chat.title || input)+".");
+    if (!chat.username && !chat.invite_link) throw new Error("У приватного канала "+(chat.title || input)+" нет ссылки-приглашения, которую бот может показать участнику.");
+    ids.push(String(chat.id));
+  }
+  return [...new Set(ids)];
+}
+async function getMiniAppChannelStatus(env, requiredIds, userId) {
+  const channels=[];
+  for (const rawId of requiredIds) {
+    const chat=await tg(env,"getChat",{chat_id:rawId});
+    const member=await tg(env,"getChatMember",{chat_id:rawId,user_id:Number(userId)});
+    const subscribed=["creator","administrator","member"].includes(member.status) || (member.status==="restricted" && member.is_member===true);
+    const channelUrl=chat.username ? "https://t.me/"+chat.username : (chat.invite_link || null);
+    channels.push({id:String(chat.id),title:chat.title || chat.username || "Канал",url:channelUrl,subscribed:subscribed});
+  }
+  return channels;
+}
+async function miniAppGiveawayState(env, giveawayId, user, register) {
+  let lot=await getGiveaway(env,giveawayId);
+  if (!lot) return {status:"not_found",message:"Розыгрыш не найден."};
+  if (lot.status==="active" && (Number(lot.starts_at)>now() || !lot.message_id)) {
+    return {status:"scheduled",prize:lot.prize,startsAt:Number(lot.starts_at),message:"Розыгрыш ещё не опубликован. Загляни чуть позже! 🐬"};
+  }
+  if (lot.status==="active") {
+    let shouldFinish=lot.finish_mode==="time" && Number(lot.ends_at)<=now();
+    if (lot.finish_mode==="participants") {
+      const count=await env.DB.prepare("SELECT COUNT(*) AS n FROM giveaway_entries WHERE giveaway_id=? AND valid=1").bind(lot.id).first();
+      shouldFinish=Number(count && count.n || 0)>=Number(lot.target_participants || 0);
+    }
+    if (shouldFinish) { await finishGiveaway(env,lot,false); lot=await getGiveaway(env,giveawayId); }
+  }
+  if (lot && lot.status==="finished") {
+    const bot=await tg(env,"getMe",{});
+    return {status:"finished",giveawayId:Number(lot.id),prize:lot.prize,botUsername:bot.username};
+  }
+  if (!lot || lot.status!=="active") return {status:"cancelled",prize:lot && lot.prize || ""};
+  const existing=await env.DB.prepare("SELECT user_id FROM giveaway_entries WHERE giveaway_id=? AND user_id=? AND valid=1").bind(lot.id,String(user.id)).first();
+  if (existing) return {status:"joined",giveawayId:Number(lot.id),prize:lot.prize};
+  let requiredIds=[];
+  try { requiredIds=JSON.parse(lot.required_chats || "[]").map(String); } catch { requiredIds=[]; }
+  let channels=[];
+  try { channels=await getMiniAppChannelStatus(env,requiredIds,user.id); }
+  catch(error) {
+    console.error("miniapp_channel_check",lot.id,String(error && (error.message || error) || error).slice(0,300));
+    return {status:"check_unavailable",message:"Не удалось проверить подписки. Убедись, что бот добавлен администратором во все обязательные каналы."};
+  }
+  if (channels.some(channel => !channel.subscribed)) return {status:"needs_subscription",giveawayId:Number(lot.id),prize:lot.prize,channels:channels};
+  if (!register) return {status:"ready",giveawayId:Number(lot.id),prize:lot.prize,channels:channels};
+  const inserted=await env.DB.prepare("INSERT OR IGNORE INTO giveaway_entries(giveaway_id,user_id,username,display_name,joined_at) VALUES(?,?,?,?,?)")
+    .bind(lot.id,String(user.id),user.username || null,displayName(user),now()).run();
+  if (inserted.meta.changes && lot.finish_mode==="participants") {
+    const count=await env.DB.prepare("SELECT COUNT(*) AS n FROM giveaway_entries WHERE giveaway_id=? AND valid=1").bind(lot.id).first();
+    if (Number(count && count.n || 0)>=Number(lot.target_participants || 0)) {
+      await finishGiveaway(env,lot,false);
+      lot=await getGiveaway(env,giveawayId);
+      if (lot && lot.status==="finished") {
+        const bot=await tg(env,"getMe",{});
+        return {status:"finished",giveawayId:Number(lot.id),prize:lot.prize,botUsername:bot.username};
+      }
+    }
+  }
+  return {status:"joined",giveawayId:Number(lot.id),prize:lot.prize};
+}
+async function handleMiniAppApi(request, env, pathname) {
+  if (request.method!=="POST") return miniAppJson({ok:false,error:"POST required"},405);
+  try {
+    const auth=await verifyMiniAppInitData(request.headers.get("X-Telegram-Init-Data") || "",env);
+    const match=/^gv_([0-9]+)$/.exec(auth.startParam);
+    if (!match) return miniAppJson({ok:false,error:"Открой приложение из кнопки в публикации розыгрыша."},400);
+    await ensureExtendedSchema(env);
+    const result=await miniAppGiveawayState(env,Number(match[1]),auth.user,true);
+    return miniAppJson(Object.assign({ok:true},result));
+  } catch(error) {
+    const message=String(error && (error.message || error) || error);
+    const authFailure=/signature|Telegram session|user is missing|initdata/i.test(message);
+    return miniAppJson({ok:false,error:authFailure?"Не удалось подтвердить Telegram. Закрой и открой Mini App из публикации розыгрыша.":message},authFailure?401:400);
+  }
+}
 function isAdmin(userId) { return ADMIN_IDS.has(String(userId)); }
 function safeEqual(a, b) {
   if (!a || !b || a.length !== b.length) return false;
@@ -623,8 +744,8 @@ async function processWizardMessage(message, env, session) {
     if (!timestamp || timestamp <= data.starts_at) return send(env, chatId, `🐬 Завершение должно быть позже публикации. Пришли дату в формате <code>дд.мм.гггг чч:мм</code> (${esc(getTimeZone(env))}):`);
     data.ends_at = timestamp;
     data.finish_mode = "time";
-    await saveWizard(env, uid, "target_chat", data);
-    return send(env, chatId, "🐬 <b>8/8. Куда публиковать розыгрыш?</b> Пришли <b>ID группы/канала</b> или <b>@username публичного канала</b>.\n\nБот должен быть администратором с правом публикации сообщений, а ты — администратором этого чата. ID можно посмотреть командой /id в нужной группе.");
+    await saveWizard(env, uid, "required_channels", data);
+    return send(env, chatId, "🐬 <b>8/9. Нужны ли обязательные каналы для участия?</b>\nПришли @username или ID каналов через пробел или запятую (до 10). Если не нужны — напиши <code>нет</code>.\n\nБот должен быть администратором каждого обязательного канала.");
   }
   if (session.step === "target_participants") {
     const count = Number(value);
@@ -632,8 +753,14 @@ async function processWizardMessage(message, env, session) {
     data.target_participants = count;
     data.finish_mode = "participants";
     data.ends_at = FAR_FUTURE_TIMESTAMP;
+    await saveWizard(env, uid, "required_channels", data);
+    return send(env, chatId, "🐬 <b>8/9. Нужны ли обязательные каналы для участия?</b>\nПришли @username или ID каналов через пробел или запятую (до 10). Если не нужны — напиши <code>нет</code>.\n\nБот должен быть администратором каждого обязательного канала.");
+  }
+  if (session.step === "required_channels") {
+    try { data.required_chats = await resolveRequiredChannels(env, value); }
+    catch (error) { return send(env, chatId, "🐬 Не получилось проверить каналы: " + esc(error.message || "ошибка Telegram") + "\nПопробуй ещё раз или напиши <code>нет</code>."); }
     await saveWizard(env, uid, "target_chat", data);
-    return send(env, chatId, "🐬 <b>8/8. Куда публиковать розыгрыш?</b> Пришли <b>ID группы/канала</b> или <b>@username публичного канала</b>.\n\nБот должен быть администратором с правом публикации сообщений, а ты — администратором этого чата.");
+    return send(env, chatId, "🐬 <b>9/9. Куда публиковать розыгрыш?</b> Пришли <b>ID группы/канала</b> или <b>@username публичного канала</b>.\n\nБот должен быть администратором с правом публикации сообщений, а ты — администратором этого чата.");
   }
   if (session.step === "target_chat") return createGiveawayFromWizard(env, message, data, value);
   if (session.step.startsWith("lot_")) return processLotEditMessage(message, env, session, data, value);
@@ -659,9 +786,9 @@ async function createGiveawayFromWizard(env, message, data, targetInput) {
   const startsAt = Number(data.starts_at) || now();
   const endsAt = finishMode === "time" ? Number(data.ends_at) : FAR_FUTURE_TIMESTAMP;
   const targetParticipants = finishMode === "participants" ? Number(data.target_participants) : null;
-  const insert = await env.DB.prepare(`INSERT INTO giveaways(chat_id,creator_id,prize,winners_count,starts_at,ends_at,created_at,finish_mode,target_participants)
-    VALUES(?,?,?,?,?,?,?,?,?)`)
-    .bind(String(destination.id), String(message.from.id), data.title, data.winners_count, startsAt, endsAt, now(), finishMode, targetParticipants).run();
+  const insert = await env.DB.prepare(`INSERT INTO giveaways(chat_id,creator_id,prize,winners_count,starts_at,ends_at,created_at,finish_mode,target_participants,required_chats)
+    VALUES(?,?,?,?,?,?,?,?,?,?)`)
+    .bind(String(destination.id), String(message.from.id), data.title, data.winners_count, startsAt, endsAt, now(), finishMode, targetParticipants, JSON.stringify(data.required_chats || [])).run();
   const giveawayId = Number(insert.meta.last_row_id);
   await env.DB.prepare("INSERT INTO giveaway_meta(giveaway_id,button_text,button_style,published,selected_winners_json,post_type) VALUES(?,?,?,?,?,?)")
     .bind(giveawayId, data.button_text, data.button_style || "primary", 0, "[]", "text").run();
@@ -704,8 +831,9 @@ function giveawayPostText(giveaway, meta = {}, env = {}) {
     : formatDate(giveaway.ends_at, env);
   return `<b>🐬 РОЗЫГРЫШ #${giveaway.id}</b>\n\n🎁 <b>${esc(giveaway.prize)}</b>\n\n🏆 Победителей: <b>${giveaway.winners_count}</b>\n⏰ Завершение: <b>${esc(finishLabel)}</b>\n\nНажми кнопку ниже, чтобы принять участие. Желаю удачи! 🐬`;
 }
-function giveawayKeyboard(id, meta = {}) {
-  return { inline_keyboard: [[{ text: meta.button_text || "🎁 Участвовать", style: meta.button_style || "primary", callback_data: `join:${id}` }]] };
+async function giveawayKeyboard(id, meta = {}, env) {
+  const bot = await tg(env, "getMe", {});
+  return { inline_keyboard: [[{ text: meta.button_text || "🎁 Участвовать", style: meta.button_style || "primary", url: "https://t.me/" + bot.username + "?startapp=gv_" + id }]] };
 }
 async function sendGiveawayPhoto(env, chatId, caption, replyMarkup) {
   if (!env.ASSETS) return { ...await send(env, chatId, caption, { reply_markup: replyMarkup }), _photo: false };
@@ -724,15 +852,14 @@ async function sendGiveawayPhoto(env, chatId, caption, replyMarkup) {
 }
 async function sendGiveawayPost(env, lot, meta = {}) {
   const text = giveawayPostText(lot, meta, env);
-  return sendGiveawayPhoto(env, lot.chat_id, text, giveawayKeyboard(lot.id, meta));
+  return sendGiveawayPhoto(env, lot.chat_id, text, await giveawayKeyboard(lot.id, meta, env));
 }
 async function editGiveawayPost(env, lot, meta = {}) {
   if (!lot.message_id) return;
   const text = giveawayPostText(lot, meta, env);
-  if (meta.post_type === "photo") {
-    return tg(env, "editMessageCaption", { chat_id: lot.chat_id, message_id: lot.message_id, caption: text, parse_mode: "HTML", reply_markup: giveawayKeyboard(lot.id, meta) });
-  }
-  return tg(env, "editMessageText", { chat_id: lot.chat_id, message_id: lot.message_id, text, parse_mode: "HTML", reply_markup: giveawayKeyboard(lot.id, meta) });
+  const replyMarkup = await giveawayKeyboard(lot.id, meta, env);
+  if (meta.post_type === "photo") return tg(env, "editMessageCaption", { chat_id: lot.chat_id, message_id: lot.message_id, caption: text, parse_mode: "HTML", reply_markup: replyMarkup });
+  return tg(env, "editMessageText", { chat_id: lot.chat_id, message_id: lot.message_id, text, parse_mode: "HTML", reply_markup: replyMarkup });
 }
 
 async function listGiveaways(env, message) {
@@ -764,7 +891,8 @@ async function showGiveawayMenu(env, chatId, id) {
   const published = Boolean(lot.message_id);
   const finishLabel = lot.finish_mode === "participants" ? `при ${Number(lot.target_participants) || 0} участниках` : formatDate(lot.ends_at, env);
   const colorLabel = ({ primary: "🔵 Синий", success: "🟢 Зелёный", danger: "🔴 Красный" })[meta.button_style] || "🔵 Синий";
-  const text = `🐬 <b>Розыгрыш #${lot.id}</b>\nНазвание: <b>${esc(lot.prize)}</b>\nПобедителей: <b>${lot.winners_count}</b>\nПубликация: <b>${esc(formatDate(lot.starts_at, env))}</b>${published ? " (уже опубликован)" : " (запланирована)"}\nЗавершение: <b>${esc(finishLabel)}</b>\nСтатус: <b>${lot.status === "active" ? "активен" : lot.status === "finished" ? "завершён" : "отменён"}</b>\nКнопка: ${esc(meta.button_text || "🎁 Участвовать")}\nЦвет: ${esc(colorLabel)}`;
+  const requiredChannels = JSON.parse(lot.required_chats || "[]");
+  const text = `🐬 <b>Розыгрыш #${lot.id}</b>\nНазвание: <b>${esc(lot.prize)}</b>\nПобедителей: <b>${lot.winners_count}</b>\nПубликация: <b>${esc(formatDate(lot.starts_at, env))}</b>${published ? " (уже опубликован)" : " (запланирована)"}\nЗавершение: <b>${esc(finishLabel)}</b>\nОбязательных каналов: <b>${requiredChannels.length}</b>\nСтатус: <b>${lot.status === "active" ? "активен" : lot.status === "finished" ? "завершён" : "отменён"}</b>\nКнопка: ${esc(meta.button_text || "🎁 Участвовать")}\nЦвет: ${esc(colorLabel)}`;
   const keyboard = [];
   if (lot.status === "active") {
     keyboard.push([{ text: "✏️ Изменить текст / название", callback_data: `lot:edittext:${id}` }]);
@@ -775,9 +903,11 @@ async function showGiveawayMenu(env, chatId, id) {
     keyboard.push([{ text: "🔁 Изменить условие завершения", callback_data: `lot:finishmode:${id}` }]);
     if (lot.finish_mode === "time") keyboard.push([{ text: "⏰ Изменить дату завершения", callback_data: `lot:editend:${id}` }]);
     else keyboard.push([{ text: "👥 Изменить порог участников", callback_data: `lot:editparticipants:${id}` }]);
+    keyboard.push([{ text: "📢 Обязательные каналы", callback_data: `lot:editrequired:${id}` }]);
     keyboard.push([{ text: "👀 Посмотреть участников", callback_data: `lot:participants:${id}` }]);
     keyboard.push([{ text: "🏁 Завершить сейчас", callback_data: `lot:finish:${id}` }]);
   }
+  if (published) keyboard.push([{ text: "📱 Обновить кнопку Mini App", callback_data: `lot:refreshapp:${id}` }]);
   keyboard.push([{ text: "↩️ К списку", callback_data: "lot:list" }]);
   return send(env, chatId, text, { reply_markup: { inline_keyboard: keyboard } });
 }
@@ -791,7 +921,8 @@ async function beginLotEdit(env, query, type, id) {
     editwinners: ["lot_winners", "🐬 Напиши новое количество победителей от 1 до 100:"],
     editstart: ["lot_start", `🐬 Пришли новую дату публикации в формате <code>дд.мм.гггг чч:мм</code> (${esc(getTimeZone(env))}):`],
     editend: ["lot_end", `🐬 Пришли новую дату завершения в формате <code>дд.мм.гггг чч:мм</code> (${esc(getTimeZone(env))}):`],
-    editparticipants: ["lot_participants", "🐬 Напиши новый порог участников от 1 до 1 000 000:"]
+    editparticipants: ["lot_participants", "🐬 Напиши новый порог участников от 1 до 1 000 000:"],
+    editrequired: ["lot_required", "🐬 Пришли @username или ID обязательных каналов через пробел/запятую (до 10). Напиши <code>нет</code>, чтобы убрать обязательную подписку. Бот должен быть администратором каждого канала:"]
   }[type];
   await saveWizard(env, query.from.id, config[0], { lot_id: Number(id) });
   await answerCb(env, query.id, "Жду новое значение в личном чате с ботом.");
@@ -816,7 +947,7 @@ async function processLotEditMessage(message, env, session, data, value) {
     await env.DB.prepare("UPDATE giveaway_meta SET selected_winners_json='[]' WHERE giveaway_id=?").bind(lot.id).run();
   } else if (session.step === "lot_start") {
     const timestamp = parseLocalDateTime(value, env);
-    if (!timestamp || timestamp <= now() || timestamp >= lot.ends_at) return send(env, message.chat.id, "🐬 Дата должна быть в будущем и раньше даты завершения. Формат: <code>27.12.2026 21:56</code>.");
+    if (!timestamp || timestamp <= now() || timestamp >= lot.ends_at) return send(env, message.chat.id, "🐬 Дата должна быть в будущем и раньше даты завершения. Формат: <code>дд.мм.гггг чч:мм</code>.");
     await env.DB.prepare("UPDATE giveaways SET starts_at=? WHERE id=?").bind(timestamp, lot.id).run();
   } else if (session.step === "lot_end") {
     const timestamp = parseLocalDateTime(value, env);
@@ -826,14 +957,19 @@ async function processLotEditMessage(message, env, session, data, value) {
     const count = Number(value);
     if (!Number.isInteger(count) || count < 1 || count > 1000000) return send(env, message.chat.id, "🐬 Укажи целое число от 1 до 1 000 000.");
     await env.DB.prepare("UPDATE giveaways SET ends_at=?,finish_mode='participants',target_participants=? WHERE id=?").bind(FAR_FUTURE_TIMESTAMP, count, lot.id).run();
+  } else if (session.step === "lot_required") {
+    let channelIds;
+    try { channelIds = await resolveRequiredChannels(env, value); }
+    catch (error) { return send(env, message.chat.id, "🐬 Не получилось сохранить каналы: " + esc(error.message || "ошибка Telegram") + "\nПопробуй ещё раз или напиши <code>нет</code>."); }
+    await env.DB.prepare("UPDATE giveaways SET required_chats=? WHERE id=?").bind(JSON.stringify(channelIds), lot.id).run();
   }
   await clearWizard(env, message.from.id);
   const updated = await getGiveaway(env, lot.id);
   if (updated.message_id) {
     const meta = await getGiveawayMeta(env, lot.id) || {};
-    await editGiveawayPost(env, updated, meta).catch((error) => console.error("giveaway_edit_post", lot.id, String(error.message || error).slice(0, 180)));
+    await editGiveawayPost(env, updated, meta).catch(error => console.error("giveaway_edit_post", lot.id, String(error.message || error).slice(0,180)));
   }
-  return send(env, message.chat.id, `🐬 Розыгрыш #${lot.id} обновлён. Новые настройки уже сохранены!`);
+  return send(env, message.chat.id, "🐬 Розыгрыш #" + lot.id + " обновлён. Новые настройки уже сохранены!");
 }
 async function endGiveawayCommand(env, message, args) {
   const id = Number(args[0]);
@@ -1009,8 +1145,17 @@ async function handleCallback(query, env) {
     await answerCb(env, query.id, "Настройки розыгрыша.");
     return showGiveawayMenu(env, query.from.id, Number(match[1]));
   }
-  match = /^lot:(edittext|editbutton|editwinners|editstart|editend|editparticipants):(\d+)$/.exec(data);
+  match = /^lot:(edittext|editbutton|editwinners|editstart|editend|editparticipants|editrequired):(\d+)$/.exec(data);
   if (match) return beginLotEdit(env, query, match[1], Number(match[2]));
+  match = /^lot:refreshapp:([0-9]+)$/.exec(data);
+  if (match) {
+    const lot = await getGiveaway(env, Number(match[1]));
+    if (!lot || !lot.message_id) return answerCb(env, query.id, "Опубликованный розыгрыш не найден.", true);
+    await answerCb(env, query.id, "Обновляю кнопку участия…");
+    const meta = await getGiveawayMeta(env, lot.id) || {};
+    await editGiveawayPost(env, lot, meta);
+    return send(env, query.from.id, "🐬 Кнопка Mini App обновлена в публикации розыгрыша #" + lot.id + "!");
+  }
   match = /^lot:finishmode:(\d+)$/.exec(data);
   if (match) {
     const lot = await getGiveaway(env, Number(match[1]));
