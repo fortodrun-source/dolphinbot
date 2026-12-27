@@ -5,7 +5,7 @@ compatibility_date = "2026-12-27"
 [[d1_databases]]
 binding = "DB"
 database_name = "dolphinhelp-db"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "b3b9ecef-7495-4762-9e0b-619c0118b611"
 migrations_dir = "migrations"
 
 [triggers]
