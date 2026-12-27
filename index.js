@@ -1,6 +1,6 @@
 const ADMIN_IDS = new Set(["8183675472", "8566684320"]);
 const MAX_PUNISHMENT_SECONDS = 366 * 86400;
-const DEFAULT_TIME_ZONE = "Europe/Vienna";
+const DEFAULT_TIME_ZONE = "Europe/Moscow";
 const FAR_FUTURE_TIMESTAMP = 4102444800; // 2100-01-01 UTC
 const API = (env) => `https://api.telegram.org/bot${env.BOT_TOKEN}`;
 let extensionSchemaReady = false;
@@ -9,7 +9,7 @@ let extensionSchemaPromise = null;
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (url.pathname === "/health") return json({ ok: true, service: "DolphinHelp", version: "0.4.0" });
+    if (url.pathname === "/health") return json({ ok: true, service: "DolphinHelp", version: "0.5.0" });
 
     if (url.pathname === "/setup" && request.method === "GET") {
       const page = `<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DolphinHelp setup</title><body style="font:16px system-ui;max-width:560px;margin:48px auto;padding:0 18px"><h2>🐬 DolphinHelp — подключение Telegram</h2><p>Вставь WEBHOOK_SECRET, который сохранён в Cloudflare Secrets. Токен бота сюда вводить не нужно.</p><input id="s" type="password" autocomplete="off" placeholder="WEBHOOK_SECRET" style="width:100%;padding:12px;box-sizing:border-box"><button id="b" style="margin-top:12px;padding:12px 18px">Установить webhook</button><pre id="r" style="white-space:pre-wrap"></pre><script>document.getElementById('b').onclick=async()=>{const r=document.getElementById('r');r.textContent='Подключаю…';try{const x=await fetch('/setup-webhook',{method:'POST',headers:{'content-type':'application/json','X-Setup-Key':document.getElementById('s').value},body:JSON.stringify({url:location.origin+'/telegram'})});r.textContent=await x.text()}catch(e){r.textContent='Ошибка подключения: '+e}}</script></body></html>`;
@@ -93,8 +93,14 @@ async function ensureExtendedSchema(env) {
     message_count INTEGER NOT NULL DEFAULT 0,
     joined_at INTEGER NOT NULL,
     last_seen_at INTEGER NOT NULL,
+    join_date_known INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(chat_id,user_id)
   )`).run();
+  const memberStatColumns = await env.DB.prepare("PRAGMA table_info(member_stats)").all();
+  const existingMemberStatColumns = new Set((memberStatColumns.results || []).map((column) => column.name));
+  if (!existingMemberStatColumns.has("join_date_known")) {
+    await env.DB.prepare("ALTER TABLE member_stats ADD COLUMN join_date_known INTEGER NOT NULL DEFAULT 0").run();
+  }
   const giveawayColumns = await env.DB.prepare("PRAGMA table_info(giveaways)").all();
   const existingGiveawayColumns = new Set((giveawayColumns.results || []).map((column) => column.name));
   if (!existingGiveawayColumns.has("finish_mode")) await env.DB.prepare("ALTER TABLE giveaways ADD COLUMN finish_mode TEXT NOT NULL DEFAULT 'time'").run();
@@ -250,8 +256,10 @@ async function recordMemberMessage(env, message) {
 }
 async function recordMemberJoin(env, chatId, user, joinedAt = now()) {
   if (!user || user.is_bot) return;
-  await env.DB.prepare(`INSERT INTO member_stats(chat_id,user_id,display_name,username,message_count,joined_at,last_seen_at)
-    VALUES(?,?,?,?,0,?,?) ON CONFLICT(chat_id,user_id) DO UPDATE SET display_name=excluded.display_name, username=excluded.username, joined_at=excluded.joined_at`)
+  await env.DB.prepare(`INSERT INTO member_stats(chat_id,user_id,display_name,username,message_count,joined_at,last_seen_at,join_date_known)
+    VALUES(?,?,?,?,0,?,?,1) ON CONFLICT(chat_id,user_id) DO UPDATE SET
+      display_name=excluded.display_name, username=excluded.username,
+      joined_at=excluded.joined_at, join_date_known=1`)
     .bind(String(chatId), String(user.id), displayName(user), user.username || null, joinedAt, joinedAt).run();
 }
 async function handleChatMemberUpdate(update, env) {
@@ -337,8 +345,61 @@ async function handleUpdate(update, env) {
   if (command === "/stars") return send(env, message.chat.id, `Привет, начальник! <b>🐬</b> Рад тебя видеть!`);
   if (command === "/rang") return showRank(env, message);
   if (command === "/info") return showMemberInfo(env, message);
+
+  // Игровые и дружеские команды доступны всем пользователям.
+  if (command === "/d") {
+    const inlineText = text.trim().slice(rawCommand.length).trim();
+    const replyText = String(message.reply_to_message?.text || message.reply_to_message?.caption || "").trim();
+    const echoed = inlineText || replyText;
+    if (!echoed) return send(env, message.chat.id, "🐬 Напиши текст после команды: <code>/d Доброе утро!</code>\nИли ответь /d на сообщение, которое нужно повторить.");
+    if (echoed.length > 800) return send(env, message.chat.id, "🐬 Для повтора пришли текст не длиннее 800 символов.");
+    return send(env, message.chat.id, esc(echoed));
+  }
+  if (command === "/coin") {
+    const side = crypto.getRandomValues(new Uint32Array(1))[0] % 2 ? "Орёл" : "Решка";
+    return send(env, message.chat.id, "🪙 Монетка решила: <b>" + side + "!</b> 🐬");
+  }
+  if (command === "/roll") {
+    const spec = (args[0] || "1d6").toLowerCase();
+    const pieces = spec.split("d");
+    if (pieces.length > 2 || pieces.some((part) => part !== "" && !/^[0-9]+$/.test(part))) {
+      return send(env, message.chat.id, "🎲 Формат: <code>/roll</code>, <code>/roll 20</code> или <code>/roll 2d6</code>.");
+    }
+    const diceCount = pieces.length === 2 ? Number(pieces[0] || 1) : 1;
+    const sides = Number(pieces[pieces.length - 1]);
+    if (!Number.isInteger(diceCount) || diceCount < 1 || diceCount > 10 || !Number.isInteger(sides) || sides < 2 || sides > 1000) {
+      return send(env, message.chat.id, "🐬 Можно бросить от 1 до 10 кубиков, у каждого — от 2 до 1000 граней.");
+    }
+    const rolls = [];
+    for (let i = 0; i < diceCount; i++) rolls.push((crypto.getRandomValues(new Uint32Array(1))[0] % sides) + 1);
+    return send(env, message.chat.id, "🎲 Выпало: <b>" + rolls.join(" + ") + "</b>\n✨ Сумма: <b>" + rolls.reduce((sum, value) => sum + value, 0) + "</b>");
+  }
+  if (command === "/magic") {
+    const question = args.join(" ").trim();
+    if (!question) return send(env, message.chat.id, "🔮 Задай вопрос: <code>/magic Получится ли у меня?</code>");
+    const answers = ["Определённо да! ✨", "Похоже, всё складывается удачно 🐬", "Вероятность очень высокая!", "Пока рано говорить — попробуй ещё раз.", "Лучше не торопиться с решением 🤔", "Знаки говорят: да!", "Сегодня звёзды на твоей стороне ⭐", "Ответ скрыт в глубинах океана 🌊"];
+    const answer = answers[crypto.getRandomValues(new Uint32Array(1))[0] % answers.length];
+    return send(env, message.chat.id, "🔮 <b>" + esc(question) + "</b>\n\n" + answer);
+  }
+  if (command === "/choose") {
+    const rawChoices = text.trim().slice(rawCommand.length).trim();
+    const choices = rawChoices.split("|").map((item) => item.trim()).filter(Boolean);
+    if (choices.length < 2 || choices.length > 10 || choices.some((item) => item.length > 100)) {
+      return send(env, message.chat.id, "🐬 Напиши от 2 до 10 вариантов через вертикальную черту.\nНапример: <code>/choose чай | кофе | какао</code>");
+    }
+    const choice = choices[crypto.getRandomValues(new Uint32Array(1))[0] % choices.length];
+    return send(env, message.chat.id, "🎯 Я выбираю: <b>" + esc(choice) + "</b> 🐬");
+  }
+  if (command === "/compliment") {
+    const repliedUser = message.reply_to_message?.from;
+    const target = repliedUser && !repliedUser.is_bot ? displayName(repliedUser) : displayName(message.from);
+    const compliments = ["ты делаешь этот чат чуточку добрее 💙", "у тебя классная энергия ✨", "с тобой здесь уютнее 🐬", "не забывай: у тебя многое получается ⭐", "твоя улыбка точно кому-то поднимает настроение 🌊"];
+    const compliment = compliments[crypto.getRandomValues(new Uint32Array(1))[0] % compliments.length];
+    return send(env, message.chat.id, "💙 <b>" + esc(target) + "</b>, " + compliment);
+  }
+  if (command === "/time") return send(env, message.chat.id, "🕒 По Москве сейчас: <b>" + esc(formatDate(now(), env)) + "</b> (Europe/Moscow) 🐬");
   if (command === "/guide" || command === "/help") {
-    if (!isAdmin(uid)) return send(env, message.chat.id, `🐬 Привет! Доступные команды: /id — твой ID, /rang — ранг по сообщениям, /info — статистика в чате. Проверка победителя доступна через кнопку в посте итогов. 🐬`);
+    if (!isAdmin(uid)) return send(env, message.chat.id, `🐬 <b>Команды для участников</b>\n/id — твой Telegram ID.\n/rang — ранг и прогресс по сообщениям.\n/info — статистика и время в чате.\n/d текст — повторить текст или ответ на сообщение.\n/coin — подбросить монетку.\n/roll 2d6 — бросить кубики.\n/magic вопрос — ответ магического шара.\n/choose чай | кофе — выбрать вариант.\n/compliment — получить комплимент.\n/time — время по Москве.\n\nПроверка победителя доступна через кнопку итогов. 🐬`);
     return send(env, message.chat.id, helpText(env));
   }
   if (!isAdmin(uid)) return send(env, message.chat.id, "🐬 Управление розыгрышами и модерацией доступно только организаторам. Команды /id, /rang и /info открыты всем. 🐬");
@@ -471,7 +532,13 @@ async function showMemberInfo(env, message) {
   const stats = await getMemberStats(env, message);
   if (!stats) return send(env, message.chat.id, "🐬 Пока нет статистики. Напиши сообщение в группе — и я начну считать!");
   const joined = Number(stats.joined_at) || now();
-  return send(env, message.chat.id, `🐬 <b>Твоя статистика</b>\n\n👤 Участник: <b>${esc(stats.display_name)}</b>\n💬 Сообщений: <b>${Number(stats.message_count) || 0}</b>\n🗓 В чате с: <b>${esc(formatDate(joined, env))}</b>\n⏳ В чате: <b>${esc(humanDuration(now() - joined))}</b>\n🏠 Чат: <b>${esc(stats.chat_title)}</b>\n\nТак держать! 🐬`);
+  const hasExactJoinDate = Number(stats.join_date_known) === 1;
+  const dateTitle = hasExactJoinDate ? "🗓 В чате с" : "🗓 Статистика отслеживается с";
+  const timeTitle = hasExactJoinDate ? "⏳ В чате" : "⏳ Бот наблюдает за сообщениями";
+  const note = hasExactJoinDate
+    ? "Дата вступления получена из события Telegram."
+    : "Для старых участников Telegram не передаёт боту прошлую историю чата и точную дату вступления. Счётчик сохранён и продолжает расти с момента, когда бот впервые увидел твои сообщения.";
+  return send(env, message.chat.id, `🐬 <b>Твоя статистика</b>\n\n👤 Участник: <b>${esc(stats.display_name)}</b>\n💬 Сообщений: <b>${Number(stats.message_count) || 0}</b>\n${dateTitle}: <b>${esc(formatDate(joined, env))}</b>\n${timeTitle}: <b>${esc(humanDuration(now() - joined))}</b>\n🏠 Чат: <b>${esc(stats.chat_title)}</b>\n\n<i>${esc(note)}</i>\n\nТак держать! 🐬`);
 }
 
 function allPermissions() {
@@ -484,7 +551,7 @@ function allPermissions() {
   };
 }
 function helpText(env = {}) {
-  return `<b>🐬 DolphinHelp — памятка организатора</b>\n\n<b>🎁 Розыгрыши</b>\n/newrz — создать розыгрыш по шагам в личке: сейчас или по расписанию, завершение по времени или числу участников.\n/mylot — список и управление розыгрышами.\n/drun — скрытый выбор будущих победителей.\n/cancel — отменить текущий шаг.\n/end_giveaway ID — завершить розыгрыш вручную.\n\n<b>🛡 Модерация</b>\nКоманды отправляй ответом на сообщение участника.\n/warn причина — предупреждение (сообщение нарушителя удаляется).\n/warns — показать активные предупреждения.\n/unwarn — снять последнее предупреждение.\n/mute 15min причина — выдать мут.\n/unmute — снять мут.\n/ban 2day причина — временный бан.\n/ban причина — постоянный бан.\n/unban — снять бан.\n/kick — удалить участника из чата.\n\n<b>👥 Команды участников</b>\n/id — показать Telegram ID.\n/rang — ранг и прогресс по сообщениям.\n/info — сообщения и время в чате.\n/stars — приветствие организатора.\n\n<b>⏱ Форматы сроков</b>\n<code>15min</code> — 15 минут; <code>2h</code> — 2 часа; <code>7day</code> — 7 дней; <code>1m</code> — месяц (30 дней); <code>1years</code> — год.\n\n<b>📅 Часовой пояс</b>\nСейчас используется <code>${esc(getTimeZone(env))}</code>. Команда /timezone показывает настройку. Для смены измени переменную <code>TIME_ZONE</code> в Cloudflare Worker. Telegram не сообщает боту часовой пояс каждого пользователя.\nФормат ручной даты: <code>дд.мм.гггг чч:мм</code>.\n\n🐬 Управлять розыгрышами и модерацией могут только два назначенных организатора. Бот должен быть администратором нужного чата с правом публикации сообщений. Удачи! 🐬`;
+  return `<b>🐬 DolphinHelp — памятка организатора</b>\n\n<b>🎁 Розыгрыши</b>\n/newrz — создать розыгрыш по шагам в личке: сейчас или по расписанию, завершение по времени или числу участников.\n/mylot — список и управление розыгрышами.\n/drun — скрытый выбор будущих победителей.\n/cancel — отменить текущий шаг.\n/end_giveaway ID — завершить розыгрыш вручную.\n\n<b>🛡 Модерация</b>\nКоманды отправляй ответом на сообщение участника.\n/warn причина — предупреждение (сообщение нарушителя удаляется).\n/warns — показать активные предупреждения.\n/unwarn — снять последнее предупреждение.\n/mute 15min причина — выдать мут.\n/unmute — снять мут.\n/ban 2day причина — временный бан.\n/ban причина — постоянный бан.\n/unban — снять бан.\n/kick — удалить участника из чата.\n\n<b>🐬 Команды для общения</b>\n/d текст — повторить текст или сообщение.\n/coin — подбросить монетку.\n/roll [NdM] — бросить кубики, например /roll 2d6.\n/magic вопрос — получить случайный ответ.\n/choose вариант 1 | вариант 2 — случайный выбор.\n/compliment — доброе слово себе или собеседнику.\n/time — текущее время по Москве.\n\n<b>👥 Команды участников</b>\n/id — показать Telegram ID.\n/rang — ранг и прогресс по сообщениям.\n/info — сообщения и время в чате.\n/stars — приветствие организатора.\n\n<b>⏱ Форматы сроков</b>\n<code>15min</code> — 15 минут; <code>2h</code> — 2 часа; <code>7day</code> — 7 дней; <code>1m</code> — месяц (30 дней); <code>1years</code> — год.\n\n<b>📅 Часовой пояс</b>\nСейчас используется <code>${esc(getTimeZone(env))}</code>. Команда /timezone показывает настройку. Для смены измени переменную <code>TIME_ZONE</code> в Cloudflare Worker. Telegram не сообщает боту часовой пояс каждого пользователя.\nФормат ручной даты: <code>дд.мм.гггг чч:мм</code>.\n\n🐬 Управлять розыгрышами и модерацией могут только два назначенных организатора. Бот должен быть администратором нужного чата с правом публикации сообщений. Удачи! 🐬`;
 }
 async function promptPublishChoice(env, chatId) {
   return send(env, chatId, `🐬 <b>5/8. Когда опубликовать розыгрыш?</b>\n\nМожно отправить пост сразу после заполнения анкеты или назначить дату публикации.`, {

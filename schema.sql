@@ -99,6 +99,7 @@ CREATE TABLE IF NOT EXISTS member_stats (
   message_count INTEGER NOT NULL DEFAULT 0,
   joined_at INTEGER NOT NULL,
   last_seen_at INTEGER NOT NULL,
+  join_date_known INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(chat_id,user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_member_stats_user_seen ON member_stats(user_id,last_seen_at);

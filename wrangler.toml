@@ -11,7 +11,7 @@ database_id = "b3b9ecef-7495-4762-9e0b-619c0118b611"
 crons = ["* * * * *"]
 
 [vars]
-TIME_ZONE = "Europe/Vienna"
+TIME_ZONE = "Europe/Moscow"
 
 [assets]
 directory = "./public"
