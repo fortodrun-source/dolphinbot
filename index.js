@@ -371,7 +371,7 @@ async function recordMemberMessage(env, message) {
   const chatId = String(message.chat.id);
   const body = String(message.text || message.caption || "");
   const trimmedBody = body.trim();
-  const isCommand = /^\\/[a-z0-9_]+(?:@\\w+)?(?:\\s|$)/i.test(trimmedBody);
+  const isCommand = /^\/[a-z0-9_]+(?:@\w+)?(?:\s|$)/i.test(trimmedBody);
   // Telegram may deliver user messages with structured payloads and no text/caption.
   const contentFields = [
     "text", "photo", "video", "document", "animation", "sticker", "voice", "audio",
