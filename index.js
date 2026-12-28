@@ -370,8 +370,20 @@ async function recordMemberMessage(env, message) {
   const uid = String(user.id);
   const chatId = String(message.chat.id);
   const body = String(message.text || message.caption || "");
-  const isCommand = /^\/[a-z0-9_]+(?:@\w+)?(?:\s|$)/i.test(body.trim());
-  const hasContent = Boolean(body.trim() || message.photo || message.video || message.document || message.animation || message.sticker || message.voice || message.audio || message.video_note || message.contact || message.location || message.poll);
+  const trimmedBody = body.trim();
+  const isCommand = /^\\/[a-z0-9_]+(?:@\\w+)?(?:\\s|$)/i.test(trimmedBody);
+  // Telegram may deliver user messages with structured payloads and no text/caption.
+  const contentFields = [
+    "text", "photo", "video", "document", "animation", "sticker", "voice", "audio",
+    "video_note", "contact", "location", "venue", "poll", "dice", "game", "invoice",
+    "successful_payment", "passport_data", "web_app_data", "story", "paid_media",
+    "checklist", "gift", "unique_gift"
+  ];
+  const hasContent = contentFields.some((field) => {
+    const value = message[field];
+    if (field === "text") return typeof value === "string" && value.trim().length > 0;
+    return value !== undefined && value !== null && value !== false;
+  });
   const increment = hasContent && !isCommand ? 1 : 0;
   const seenAt = Number(message.date) || now();
   const previous = await env.DB.prepare("SELECT message_count FROM member_stats WHERE chat_id=? AND user_id=?").bind(chatId, uid).first();
@@ -379,7 +391,7 @@ async function recordMemberMessage(env, message) {
   await env.DB.prepare(`INSERT INTO member_stats(chat_id,user_id,display_name,username,message_count,joined_at,last_seen_at)
     VALUES(?,?,?,?,?,?,?) ON CONFLICT(chat_id,user_id) DO UPDATE SET
       display_name=excluded.display_name, username=excluded.username,
-      message_count=member_stats.message_count+excluded.message_count, last_seen_at=excluded.last_seen_at`)
+      message_count=member_stats.message_count+excluded.message_count, last_seen_at=MAX(member_stats.last_seen_at,excluded.last_seen_at)`)
     .bind(chatId, uid, displayName(user), user.username || null, increment, seenAt, seenAt).run();
   if (increment) {
     const oldRank = rankForMessages(previousCount, uid).rank;
