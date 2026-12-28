@@ -9,7 +9,7 @@ let extensionSchemaPromise = null;
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (url.pathname === "/health") return json({ ok: true, service: "DolphinHelp", version: "0.6.0" });
+    if (url.pathname === "/health") return json({ ok: true, service: "DolphinHelp", version: "0.7.0" });
     if (url.pathname === "/app") return Response.redirect(url.origin + "/app/", 302);
     if (url.pathname.startsWith("/app/")) {
       if (!env.ASSETS) return new Response("Mini App assets are not configured", { status: 503 });
@@ -1211,7 +1211,7 @@ async function handleCallback(query, env) {
     await answerCb(env, query.id, "Обновляю кнопку участия…");
     const meta = await getGiveawayMeta(env, lot.id) || {};
     await editGiveawayPost(env, lot, meta);
-    return send(env, query.from.id, "🐬 Кнопка Mini App обновлена в публикации розыгрыша #" + lot.id + "!");
+    return send(env, query.from.id, "🐬 Обычная кнопка участия обновлена в публикации розыгрыша #" + lot.id + "!");
   }
   match = /^lot:finishmode:(\d+)$/.exec(data);
   if (match) {
