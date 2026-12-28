@@ -1094,7 +1094,7 @@ async function handleCallback(query, env) {
     for (const chat of required) {
       try {
         const member = await tg(env, "getChatMember", { chat_id: chat, user_id: query.from.id });
-        if (["left", "kicked"].includes(member.status)) return answerCb(env, query.id, "Сначала подпишись на все обязательные каналы.", true);
+        if (["left", "kicked"].includes(member.status)) return answerCb(env, query.id, "Проверь, подписан ли ты на все необходимые каналы, и попробуй снова.", true);
       } catch {
         return answerCb(env, query.id, "Не удалось проверить подписку. Попробуй позже.", true);
       }
