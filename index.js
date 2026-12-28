@@ -369,11 +369,21 @@ async function recordMemberMessage(env, message) {
   const hasContent = Boolean(body.trim() || message.photo || message.video || message.document || message.animation || message.sticker || message.voice || message.audio || message.video_note || message.contact || message.location || message.poll);
   const increment = hasContent && !isCommand ? 1 : 0;
   const seenAt = Number(message.date) || now();
+  const previous = await env.DB.prepare("SELECT message_count FROM member_stats WHERE chat_id=? AND user_id=?").bind(chatId, uid).first();
+  const previousCount = Number(previous?.message_count || 0);
   await env.DB.prepare(`INSERT INTO member_stats(chat_id,user_id,display_name,username,message_count,joined_at,last_seen_at)
     VALUES(?,?,?,?,?,?,?) ON CONFLICT(chat_id,user_id) DO UPDATE SET
       display_name=excluded.display_name, username=excluded.username,
       message_count=member_stats.message_count+excluded.message_count, last_seen_at=excluded.last_seen_at`)
     .bind(chatId, uid, displayName(user), user.username || null, increment, seenAt, seenAt).run();
+  if (increment) {
+    const oldRank = rankForMessages(previousCount, uid).rank;
+    const newRank = rankForMessages(previousCount + increment, uid).rank;
+    if (newRank > oldRank) {
+      await send(env, chatId, `🎉 Поздравляю, <b>${esc(displayName(user))}</b> достиг ${newRank} уровня! 🐬`);
+      await updateRankTag(env, chatId, uid, newRank);
+    }
+  }
 }
 async function recordMemberJoin(env, chatId, user, joinedAt = now()) {
   if (!user || user.is_bot) return;
@@ -407,11 +417,18 @@ async function getMemberStats(env, message) {
   const chat = await env.DB.prepare("SELECT title FROM chats WHERE chat_id=?").bind(String(chatId)).first();
   return { ...stats, chat_title: chat?.title || "этот чат" };
 }
-function rankForMessages(count) {
-  const levels = [0, 20, 100, 250, 500, 1000, 2000, 5000];
-  let rank = 0;
-  for (let i = 0; i < levels.length; i++) if (count >= levels[i]) rank = i;
-  return { rank: rank + 1, currentFloor: levels[rank], nextFloor: levels[rank + 1] ?? null };
+function rankForMessages(count, userId = "") {
+  if (String(userId) === "8183675472") return { rank: 90, currentFloor: 0, nextFloor: null };
+  const rank = Math.min(100, Math.floor(Math.max(0, Number(count) || 0) / 100) + 1);
+  return { rank, currentFloor: (rank - 1) * 100, nextFloor: rank >= 100 ? null : rank * 100 };
+}
+async function updateRankTag(env, chatId, userId, rank) {
+  try {
+    const member = await tg(env, "getChatMember", { chat_id: chatId, user_id: Number(userId) });
+    if (["creator", "administrator"].includes(member.status)) {
+      await tg(env, "setChatAdministratorCustomTitle", { chat_id: chatId, user_id: Number(userId), custom_title: ("Дельфин " + rank + " ранг").slice(0, 16) });
+    }
+  } catch (error) { console.error("rank_tag_update", String(error.message || error).slice(0, 180)); }
 }
 
 async function getWizard(env, userId) {
@@ -643,7 +660,7 @@ async function showRank(env, message) {
   const stats = await getMemberStats(env, message);
   if (!stats) return send(env, message.chat.id, "🐬 Пока не нашёл твою статистику. Напиши несколько сообщений в группе и попробуй снова!");
   const count = Number(stats.message_count) || 0;
-  const rank = rankForMessages(count);
+  const rank = rankForMessages(count, message.from.id);
   const next = rank.nextFloor;
   const progress = next === null ? "🏆 Ты достиг максимального ранга!" : `У тебя <b>${count} из ${next}</b> сообщений до следующего ранга.`;
   return send(env, message.chat.id, `Привет, ${esc(stats.display_name)}! 🐬\n\nУ тебя <b>⭐ ${rank.rank} ранг ⭐</b>\n${progress}\n\nПродолжай общаться и расти вместе с нами! 🐬`);
@@ -832,8 +849,7 @@ function giveawayPostText(giveaway, meta = {}, env = {}) {
   return `<b>🐬 РОЗЫГРЫШ #${giveaway.id}</b>\n\n🎁 <b>${esc(giveaway.prize)}</b>\n\n🏆 Победителей: <b>${giveaway.winners_count}</b>\n⏰ Завершение: <b>${esc(finishLabel)}</b>\n\nНажми кнопку ниже, чтобы принять участие. Желаю удачи! 🐬`;
 }
 async function giveawayKeyboard(id, meta = {}, env) {
-  const bot = await tg(env, "getMe", {});
-  return { inline_keyboard: [[{ text: meta.button_text || "🎁 Участвовать", style: meta.button_style || "primary", url: "https://t.me/" + bot.username + "?startapp=gv_" + id }]] };
+  return { inline_keyboard: [[{ text: meta.button_text || "🎁 Участвовать", style: meta.button_style || "primary", callback_data: "join:" + id }]] };
 }
 async function sendGiveawayPhoto(env, chatId, caption, replyMarkup) {
   if (!env.ASSETS) return { ...await send(env, chatId, caption, { reply_markup: replyMarkup }), _photo: false };
@@ -1265,19 +1281,18 @@ async function finishGiveaway(env, lot, manual = false) {
   const pageSize = 30;
   const pages = [];
   for (let offset = 0; offset < winners.length; offset += pageSize) {
-    const pageRows = winners.slice(offset, offset + pageSize).map((winner, index) => {
+    pages.push(winners.slice(offset, offset + pageSize).map((winner, index) => {
       const place = offset + index + 1;
-      const name = String(winner.display_name || "Участник").replace(/[\r\n|]/g, " ").slice(0, 38);
-      const username = winner.username ? `@${String(winner.username).replace(/[\r\n|]/g, " ").slice(0, 32)}` : "—";
-      return `${place} | ${name} | ${username}`;
-    });
-    pages.push(`<pre>${esc(`Место | Имя | Username\n${pageRows.join("\n")}`)}</pre>`);
+      const name = esc(String(winner.display_name || "Участник").replace(/[\\r\\n]/g, " ").slice(0, 48));
+      const username = winner.username ? " / @" + esc(String(winner.username).replace(/[\\r\\n]/g, " ").slice(0, 32)) : "";
+      return `${place}. ${name}${username}`;
+    }).join("\\n"));
   }
   const totalPages = Math.max(1, pages.length);
-  const firstTable = pages[0] || "Победителей нет.";
+  const firstPage = pages[0] || "Победителей нет.";
   const resultsText = winners.length
-    ? `<b>🐬 Результаты розыгрыша #${current.id}</b>\n🎁 Приз: <b>${esc(current.prize)}</b>\n\n<b>Победители (${winners.length}):</b>\n${firstTable}${totalPages > 1 ? `\n<i>Часть 1 из ${totalPages}. Продолжение ниже.</i>` : ""}\n\nПоздравляем победителей! А всем остальным спасибо за участие — впереди ещё много розыгрышей. 🐬`
-    : `<b>🐬 Розыгрыш #${current.id} завершён</b>\n🎁 Приз: <b>${esc(current.prize)}</b>\n\nУчастников не оказалось, поэтому победители не определены. Спасибо, что заглянули! 🐬`;
+    ? `<b>🐬 Результаты розыгрыша #${current.id}</b>\\n🎁 Приз: <b>${esc(current.prize)}</b>\\n\\n<b>Победители:</b>\\n${firstPage}${totalPages > 1 ? `\\n\\n<i>Часть 1 из ${totalPages}. Продолжение ниже.</i>` : ""}\\n\\nПоздравляем победителей! А всем остальным спасибо за участие — впереди ещё много розыгрышей. 🐬`
+    : `<b>🐬 Розыгрыш #${current.id} завершён</b>\\n🎁 Приз: <b>${esc(current.prize)}</b>\\n\\nУчастников не оказалось, поэтому победители не определены. Спасибо, что заглянули! 🐬`;
 
   let resultPost;
   try {
