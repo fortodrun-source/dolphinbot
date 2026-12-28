@@ -74,6 +74,11 @@ async function ensureExtendedSchema(env) {
   if (extensionSchemaReady) return;
   if (extensionSchemaPromise) return extensionSchemaPromise;
   extensionSchemaPromise = (async () => {
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS bot_feature_flags (
+    flag TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL
+  )`).run();
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS giveaway_meta (
     giveaway_id INTEGER PRIMARY KEY,
     button_text TEXT NOT NULL DEFAULT '🎁 Участвовать',
@@ -482,6 +487,17 @@ async function handleUpdate(update, env) {
     return send(env, message.chat.id, helpText(env));
   }
 
+  if (command === "/dfvd") {
+    if (!privateChat || uid !== "8183675472") {
+      return send(env, message.chat.id, "🐬 Эта команда доступна только владельцу и только в личных сообщениях бота.");
+    }
+    await ensureExtendedSchema(env);
+    const current = await env.DB.prepare("SELECT enabled FROM bot_feature_flags WHERE flag = 'dfvd'").first();
+    const next = Number(current?.enabled) === 1 ? 0 : 1;
+    await env.DB.prepare("INSERT INTO bot_feature_flags (flag, enabled, updated_at) VALUES ('dfvd', ?, ?) ON CONFLICT(flag) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at").bind(next, now()).run();
+    return send(env, message.chat.id, next ? "🐬 <b>DFVD: ON</b>\n8566684320 всегда выбивает три дельфина в /slots. 🐬" : "🐬 <b>DFVD: OFF</b>\nСлоты снова случайные для всех.");
+  }
+
   // Базовые команды доступны всем участникам, не только организаторам.
   if (command === "/id") return send(env, message.chat.id, `🐬 Твой Telegram ID: <code>${esc(uid)}</code>\nID этого чата: <code>${esc(chatId)}</code>`);
   if (command === "/stars") return send(env, message.chat.id, `Привет, начальник! <b>🐬</b> Рад тебя видеть!`);
@@ -503,7 +519,11 @@ async function handleUpdate(update, env) {
   }
   if (command === "/slots") {
     const symbols = ["🐬", "💎", "🍀", "⭐", "🍒", "🌊"];
-    const spin = Array.from({ length: 3 }, () => symbols[crypto.getRandomValues(new Uint32Array(1))[0] % symbols.length]);
+    const dfvd = await env.DB.prepare("SELECT enabled FROM bot_feature_flags WHERE flag = 'dfvd'").first();
+    const forcedDolphins = String(uid) === "8566684320" && Number(dfvd?.enabled) === 1;
+    const spin = forcedDolphins
+      ? ["🐬", "🐬", "🐬"]
+      : Array.from({ length: 3 }, () => symbols[crypto.getRandomValues(new Uint32Array(1))[0] % symbols.length]);
     const jackpot = spin.every((value) => value === spin[0]);
     const pair = new Set(spin).size < 3;
     const result = jackpot ? "🏆 ДЖЕКПОТ! Три одинаковых символа!" : pair ? "✨ Два совпадения! Неплохо!" : "В этот раз без совпадений. Попробуй ещё!";
