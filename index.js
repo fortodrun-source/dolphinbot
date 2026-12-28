@@ -418,9 +418,13 @@ async function getMemberStats(env, message) {
   return { ...stats, chat_title: chat?.title || "этот чат" };
 }
 function rankForMessages(count, userId = "") {
-  if (String(userId) === "8183675472") return { rank: 90, currentFloor: 0, nextFloor: null };
-  const rank = Math.min(100, Math.floor(Math.max(0, Number(count) || 0) / 100) + 1);
-  return { rank, currentFloor: (rank - 1) * 100, nextFloor: rank >= 100 ? null : rank * 100 };
+  const messages = Math.max(0, Number(count) || 0);
+  const isPresetRank = String(userId) === "8183675472";
+  const rank = isPresetRank
+    ? Math.min(100, 90 + Math.floor(messages / 100))
+    : Math.min(100, Math.floor(messages / 100) + 1);
+  const progress = isPresetRank ? messages % 100 : messages % 100;
+  return { rank, currentFloor: progress, nextFloor: rank >= 100 ? null : (Math.floor(messages / 100) + 1) * 100 };
 }
 async function updateRankTag(env, chatId, userId, rank) {
   try {
@@ -497,6 +501,25 @@ async function handleUpdate(update, env) {
     const side = crypto.getRandomValues(new Uint32Array(1))[0] % 2 ? "Орёл" : "Решка";
     return send(env, message.chat.id, "🪙 Монетка решила: <b>" + side + "!</b> 🐬");
   }
+  if (command === "/slots") {
+    const symbols = ["🐬", "💎", "🍀", "⭐", "🍒", "🌊"];
+    const spin = Array.from({ length: 3 }, () => symbols[crypto.getRandomValues(new Uint32Array(1))[0] % symbols.length]);
+    const jackpot = spin.every((value) => value === spin[0]);
+    const pair = new Set(spin).size < 3;
+    const result = jackpot ? "🏆 ДЖЕКПОТ! Три одинаковых символа!" : pair ? "✨ Два совпадения! Неплохо!" : "В этот раз без совпадений. Попробуй ещё!";
+    return send(env, message.chat.id, "🎰 <b>СЛОТЫ</b>\n\n" + spin.join("　") + "\n\n" + result);
+  }
+  if (command === "/quiz") {
+    const questions = [
+      { q: "Сколько ног у осьминога?", a: "Восемь! 🐙" },
+      { q: "Как называется детёныш дельфина?", a: "Дельфинёнок! 🐬" },
+      { q: "Какая планета известна как Красная планета?", a: "Марс! 🔴" },
+      { q: "Сколько сторон у шестиугольника?", a: "Шесть! 🔷" }
+    ];
+    const item = questions[crypto.getRandomValues(new Uint32Array(1))[0] % questions.length];
+    return send(env, message.chat.id, "🧠 <b>Вопрос дня</b>\n" + item.q + "\n\n<tg-spoiler>" + item.a + "</tg-spoiler>");
+  }
+
   if (command === "/rps") {
     const choices = ["камень", "ножницы", "бумага"];
     const aliases = { "к": "камень", "н": "ножницы", "б": "бумага" };
@@ -555,7 +578,7 @@ async function handleUpdate(update, env) {
   }
   if (command === "/time") return send(env, message.chat.id, "🕒 По Москве сейчас: <b>" + esc(formatDate(now(), env)) + "</b> (Europe/Moscow) 🐬");
   if (command === "/guide" || command === "/help") {
-    if (!isAdmin(uid)) return send(env, message.chat.id, `🐬 <b>Команды для участников</b>\n/id — твой Telegram ID.\n/rang — ранг и прогресс по сообщениям.\n/info — статистика и время в чате.\n/d текст — повторить текст или ответ на сообщение.\n/coin — подбросить монетку.\n/roll 2d6 — бросить кубики.\n/magic вопрос — ответ магического шара.\n/choose чай | кофе — выбрать вариант.\n/compliment — получить комплимент.\n/time — время по Москве.\n\nПроверка победителя доступна через кнопку итогов. 🐬`);
+    if (!isAdmin(uid)) return send(env, message.chat.id, `🐬 <b>Команды для участников</b>\n/id — твой Telegram ID.\n/rang — ранг и прогресс по сообщениям.\n/info — статистика и время в чате.\n/d текст — повторить текст или ответ на сообщение.\n/coin — подбросить монетку.\n/slots — игровые слоты.\n/quiz — вопрос-викторина.\n/rps камень — камень, ножницы, бумага.\n/8ball вопрос — магический шар.\n/roll 2d6 — бросить кубики.\n/magic вопрос — ответ магического шара.\n/choose чай | кофе — выбрать вариант.\n/compliment — получить комплимент.\n/time — время по Москве.\n\nПроверка победителя доступна через кнопку итогов. 🐬`);
     return send(env, message.chat.id, helpText(env));
   }
   if (!isAdmin(uid)) return send(env, message.chat.id, "🐬 Управление розыгрышами и модерацией доступно только организаторам. Команды /id, /rang и /info открыты всем. 🐬");
@@ -679,9 +702,9 @@ async function showRank(env, message) {
   if (!stats) return send(env, message.chat.id, "🐬 Пока не нашёл твою статистику. Напиши несколько сообщений в группе и попробуй снова!");
   const count = Number(stats.message_count) || 0;
   const rank = rankForMessages(count, message.from.id);
-  const next = rank.nextFloor;
-  const progress = next === null ? "🏆 Ты достиг максимального ранга!" : `У тебя <b>${count} из ${next}</b> сообщений до следующего ранга.`;
-  return send(env, message.chat.id, `Привет, ${esc(stats.display_name)}! 🐬\n\nУ тебя <b>⭐ ${rank.rank} ранг ⭐</b>\n${progress}\n\nПродолжай общаться и расти вместе с нами! 🐬`);
+  const progressCount = count % 100;
+  const progress = rank.nextFloor === null ? "🏆 Ты достиг максимального ранга!" : `У тебя <b>${progressCount} из 100</b> сообщений до следующего ранга.`;
+  return send(env, message.chat.id, `Привет, ${esc(stats.display_name)}! 🐬\n\n🏷️ Твой тег: <b>Дельфин ${rank.rank} ранг</b>\n⭐ Уровень: <b>${rank.rank} / 100</b>\n${progress}\n\nПродолжай общаться и расти вместе с нами! 🐬`);
 }
 async function showMemberInfo(env, message) {
   if (!["group", "supergroup", "private"].includes(message.chat.type)) return send(env, message.chat.id, "🐬 Статистика доступна в групповых чатах.");
@@ -707,7 +730,7 @@ function allPermissions() {
   };
 }
 function helpText(env = {}) {
-  return `<b>🐬 DolphinHelp — памятка организатора</b>\n\n<b>🎁 Розыгрыши</b>\n/newrz — создать розыгрыш по шагам в личке: сейчас или по расписанию, завершение по времени или числу участников.\n/mylot — список и управление розыгрышами.\n/drun — скрытый выбор будущих победителей.\n/cancel — отменить текущий шаг.\n/end_giveaway ID — завершить розыгрыш вручную.\n\n<b>🛡 Модерация</b>\nКоманды отправляй ответом на сообщение участника.\n/warn причина — предупреждение (сообщение нарушителя удаляется).\n/warns — показать активные предупреждения.\n/unwarn — снять последнее предупреждение.\n/mute 15min причина — выдать мут.\n/unmute — снять мут.\n/ban 2day причина — временный бан.\n/ban причина — постоянный бан.\n/unban — снять бан.\n/kick — удалить участника из чата.\n\n<b>🐬 Команды для общения</b>\n/d текст — повторить текст или сообщение.\n/coin — подбросить монетку.\n/roll [NdM] — бросить кубики, например /roll 2d6.\n/magic вопрос — получить случайный ответ.\n/choose вариант 1 | вариант 2 — случайный выбор.\n/compliment — доброе слово себе или собеседнику.\n/time — текущее время по Москве.\n\n<b>👥 Команды участников</b>\n/id — показать Telegram ID.\n/rang — ранг и прогресс по сообщениям.\n/info — сообщения и время в чате.\n/stars — приветствие организатора.\n\n<b>⏱ Форматы сроков</b>\n<code>15min</code> — 15 минут; <code>2h</code> — 2 часа; <code>7day</code> — 7 дней; <code>1m</code> — месяц (30 дней); <code>1years</code> — год.\n\n<b>📅 Часовой пояс</b>\nСейчас используется <code>${esc(getTimeZone(env))}</code>. Команда /timezone показывает настройку. Для смены измени переменную <code>TIME_ZONE</code> в Cloudflare Worker. Telegram не сообщает боту часовой пояс каждого пользователя.\nФормат ручной даты: <code>дд.мм.гггг чч:мм</code>.\n\n🐬 Управлять розыгрышами и модерацией могут только два назначенных организатора. Бот должен быть администратором нужного чата с правом публикации сообщений. Удачи! 🐬`;
+  return `<b>🐬 DolphinHelp — памятка организатора</b>\n\n<b>🎁 Розыгрыши</b>\n/newrz — создать розыгрыш по шагам в личке: сейчас или по расписанию, завершение по времени или числу участников.\n/mylot — список и управление розыгрышами.\n/drun — скрытый выбор будущих победителей.\n/cancel — отменить текущий шаг.\n/end_giveaway ID — завершить розыгрыш вручную.\n\n<b>🛡 Модерация</b>\nКоманды отправляй ответом на сообщение участника.\n/warn причина — предупреждение (сообщение нарушителя удаляется).\n/warns — показать активные предупреждения.\n/unwarn — снять последнее предупреждение.\n/mute 15min причина — выдать мут.\n/unmute — снять мут.\n/ban 2day причина — временный бан.\n/ban причина — постоянный бан.\n/unban — снять бан.\n/kick — удалить участника из чата.\n\n<b>🐬 Команды для общения</b>\n/d текст — повторить текст или сообщение.\n/coin — подбросить монетку.\n/slots — сыграть в слоты.\n/quiz — случайная викторина.\n/rps — камень, ножницы, бумага.\n/8ball — магический шар.\n/roll [NdM] — бросить кубики, например /roll 2d6.\n/magic вопрос — получить случайный ответ.\n/choose вариант 1 | вариант 2 — случайный выбор.\n/compliment — доброе слово себе или собеседнику.\n/time — текущее время по Москве.\n\n<b>👥 Команды участников</b>\n/id — показать Telegram ID.\n/rang — ранг и прогресс по сообщениям.\n/info — сообщения и время в чате.\n/stars — приветствие организатора.\n\n<b>⏱ Форматы сроков</b>\n<code>15min</code> — 15 минут; <code>2h</code> — 2 часа; <code>7day</code> — 7 дней; <code>1m</code> — месяц (30 дней); <code>1years</code> — год.\n\n<b>📅 Часовой пояс</b>\nСейчас используется <code>${esc(getTimeZone(env))}</code>. Команда /timezone показывает настройку. Для смены измени переменную <code>TIME_ZONE</code> в Cloudflare Worker. Telegram не сообщает боту часовой пояс каждого пользователя.\nФормат ручной даты: <code>дд.мм.гггг чч:мм</code>.\n\n🐬 Управлять розыгрышами и модерацией могут только два назначенных организатора. Бот должен быть администратором нужного чата с правом публикации сообщений. Удачи! 🐬`;
 }
 async function promptPublishChoice(env, chatId) {
   return send(env, chatId, `🐬 <b>5/8. Когда опубликовать розыгрыш?</b>\n\nМожно отправить пост сразу после заполнения анкеты или назначить дату публикации.`, {
