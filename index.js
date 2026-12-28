@@ -381,8 +381,8 @@ async function recordMemberMessage(env, message) {
     const newRank = rankForMessages(previousCount + increment, uid).rank;
     if (newRank > oldRank) {
       await send(env, chatId, `🎉 Поздравляю, <b>${esc(displayName(user))}</b> достиг ${newRank} уровня! 🐬`);
-      await updateRankTag(env, chatId, uid, newRank);
     }
+    if (newRank > oldRank || uid === "8183675472") await updateRankTag(env, chatId, uid, newRank);
   }
 }
 async function recordMemberJoin(env, chatId, user, joinedAt = now()) {
@@ -496,6 +496,24 @@ async function handleUpdate(update, env) {
   if (command === "/coin") {
     const side = crypto.getRandomValues(new Uint32Array(1))[0] % 2 ? "Орёл" : "Решка";
     return send(env, message.chat.id, "🪙 Монетка решила: <b>" + side + "!</b> 🐬");
+  }
+  if (command === "/rps") {
+    const choices = ["камень", "ножницы", "бумага"];
+    const aliases = { "к": "камень", "н": "ножницы", "б": "бумага" };
+    const raw = String(args[0] || "").toLowerCase();
+    const player = aliases[raw] || raw;
+    if (!choices.includes(player)) return send(env, message.chat.id, "🐬 Выбери: <code>/rps камень</code>, <code>/rps ножницы</code> или <code>/rps бумага</code>.");
+    const botChoice = choices[crypto.getRandomValues(new Uint32Array(1))[0] % 3];
+    const win = (player === "камень" && botChoice === "ножницы") || (player === "ножницы" && botChoice === "бумага") || (player === "бумага" && botChoice === "камень");
+    const result = player === botChoice ? "Ничья!" : win ? "Ты победил! 🎉" : "На этот раз победил я 😎";
+    return send(env, message.chat.id, `✊ Ты: <b>${player}</b>\\n🐬 Я: <b>${botChoice}</b>\\n\\n<b>${result}</b>`);
+  }
+  if (command === "/8ball") {
+    const question = text.trim().slice(rawCommand.length).trim();
+    if (!question) return send(env, message.chat.id, "🔮 Задай вопрос: <code>/8ball Я сегодня выиграю?</code>");
+    const answers = ["Определённо да! ✨", "Похоже, да 🐬", "Звёзды говорят: да 🌟", "Пока неясно…", "Спроси позже 🔮", "Лучше не рассчитывай 😅", "Мой ответ — нет.", "Очень вероятно!"];
+    const answer = answers[crypto.getRandomValues(new Uint32Array(1))[0] % answers.length];
+    return send(env, message.chat.id, "🔮 <b>Ответ:</b> " + answer);
   }
   if (command === "/roll") {
     const spec = (args[0] || "1d6").toLowerCase();
