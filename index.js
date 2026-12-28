@@ -941,7 +941,7 @@ async function showGiveawayMenu(env, chatId, id) {
     keyboard.push([{ text: "👀 Посмотреть участников", callback_data: `lot:participants:${id}` }]);
     keyboard.push([{ text: "🏁 Завершить сейчас", callback_data: `lot:finish:${id}` }]);
   }
-  if (published) keyboard.push([{ text: "📱 Обновить кнопку Mini App", callback_data: `lot:refreshapp:${id}` }]);
+  if (published) keyboard.push([{ text: "🎁 Обновить кнопку участия", callback_data: `lot:refreshapp:${id}` }]);
   keyboard.push([{ text: "↩️ К списку", callback_data: "lot:list" }]);
   return send(env, chatId, text, { reply_markup: { inline_keyboard: keyboard } });
 }
