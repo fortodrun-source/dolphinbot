@@ -524,7 +524,8 @@ async function handleWinPayment(env,message) {
     await send(env,message.chat.id,"🎰 <b>WIN</b>\n👤 Игрок: <b>"+player+username+"</b>\n\nНа этот раз джекпот не выпал. Спасибо за прокрутку! Попробуй ещё раз 🐬");
   }
 }
-\nasync function handleUpdate(update, env) {
+
+async function handleUpdate(update, env) {
   if (update.pre_checkout_query) {
     const query = update.pre_checkout_query;
     const row = await env.DB.prepare("SELECT user_id,status,amount FROM win_payments WHERE payload=?").bind(String(query.invoice_payload || "")).first();
