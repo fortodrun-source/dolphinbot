@@ -29,7 +29,7 @@ export default {
       const result = await tg(env, "setWebhook", {
         url: body.url,
         secret_token: env.WEBHOOK_SECRET,
-        allowed_updates: ["message", "callback_query", "my_chat_member", "chat_member"]
+        allowed_updates: ["message", "callback_query", "pre_checkout_query", "my_chat_member", "chat_member"]
       });
       return json(result);
     }
@@ -598,18 +598,21 @@ async function handleUpdate(update, env) {
     return send(env, message.chat.id, "🪙 Монетка решила: <b>" + side + "!</b> 🐬");
   }
   if (command === "/win") {
-    if (!privateChat) return send(env, message.chat.id, "🐬 Оплата WIN проходит в личных сообщениях. Открой бота и отправь /win там.");
     const settings = await getWinSettings(env);
     if (!settings.enabled) return send(env, message.chat.id, "🐬 Игра WIN временно отключена администраторами.");
     const payload = "win:" + uid + ":" + String(message.message_id) + ":" + String(now()) + ":" + Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2,"0")).join("");
     await env.DB.prepare("INSERT INTO win_payments(payload,user_id,chat_id,username,display_name,amount,status,created_at) VALUES(?,?,?,?,?,?,'pending',?)")
       .bind(payload, uid, chatId, message.from.username || null, displayName(message.from), settings.cost, now()).run();
     try {
-      return await tg(env, "sendInvoice", { chat_id: message.chat.id, title: "🐬 WIN — прокрутка",
-        description: "Попробуй выбить джекпот! При выигрыше администратор свяжется с тобой для выдачи приза.",
-        payload, provider_token: "", currency: "XTR", prices: [{ label: "Одна прокрутка WIN", amount: settings.cost }] });
+      const invoice = { chat_id: message.chat.id, title: "🐬 WIN — прокрутка",
+        description: "Оплати прокрутку и попробуй выбить джекпот! При выигрыше администратор свяжется с тобой для выдачи приза.",
+        payload, provider_token: "", currency: "XTR", prices: [{ label: "Одна прокрутка WIN", amount: settings.cost }],
+        start_parameter: "win" };
+      if (message.message_thread_id) invoice.message_thread_id = message.message_thread_id;
+      return await tg(env, "sendInvoice", invoice);
     } catch (error) {
       await env.DB.prepare("UPDATE win_payments SET status='failed' WHERE payload=? AND status='pending'").bind(payload).run();
+      console.error("win_invoice_failed", String(error?.message || error).slice(0, 250));
       return send(env, message.chat.id, "🐬 Не удалось выставить счёт Telegram Stars. Попробуй позже.");
     }
   }
