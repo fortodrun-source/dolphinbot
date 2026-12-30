@@ -39,6 +39,25 @@ export default {
     const update = await request.json().catch(() => null);
     if (!update || typeof update.update_id !== "number") return new Response("Bad Request", { status: 400 });
 
+    // Telegram requires pre_checkout_query to be answered within 10 seconds.
+    // Handle it before schema checks and update de-duplication to minimize latency.
+    if (update.pre_checkout_query) {
+      const query = update.pre_checkout_query;
+      try {
+        const row = await env.DB.prepare("SELECT user_id,status,amount FROM win_payments WHERE payload=?").bind(String(query.invoice_payload || "")).first();
+        const valid = row && String(row.user_id) === String(query.from.id) && row.status === "pending" && Number(row.amount) === Number(query.total_amount) && query.currency === "XTR";
+        await tg(env, "answerPreCheckoutQuery", { pre_checkout_query_id: query.id, ok: !!valid, ...(!valid ? { error_message: "Счёт устарел или не найден. Отправь /win ещё раз." } : {}) });
+      } catch (error) {
+        console.error("pre_checkout_failed", String(error?.stack || error?.message || error).slice(0, 500));
+        try {
+          await tg(env, "answerPreCheckoutQuery", { pre_checkout_query_id: query.id, ok: false, error_message: "Временная ошибка проверки. Отправь /win ещё раз." });
+        } catch (answerError) {
+          console.error("pre_checkout_reject_failed", String(answerError?.message || answerError).slice(0, 250));
+        }
+      }
+      return new Response("OK");
+    }
+
     try {
       await ensureExtendedSchema(env);
       const claim = await env.DB.prepare("INSERT OR IGNORE INTO processed_updates(update_id,processed_at) VALUES(?,?)").bind(update.update_id, now()).run();
