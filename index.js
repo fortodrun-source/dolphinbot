@@ -606,7 +606,7 @@ async function handleUpdate(update, env) {
       .bind(payload, uid, chatId, message.from.username || null, displayName(message.from), settings.cost, now()).run();
     try {
       return await tg(env, "sendInvoice", { chat_id: message.chat.id, title: "🐬 WIN — прокрутка",
-        description: "Попробуй выбить джекпот! Шанс: " + settings.chance + "%. При выигрыше администратор свяжется с тобой для выдачи приза.",
+        description: "Попробуй выбить джекпот! При выигрыше администратор свяжется с тобой для выдачи приза.",
         payload, provider_token: "", currency: "XTR", prices: [{ label: "Одна прокрутка WIN", amount: settings.cost }] });
     } catch (error) {
       await env.DB.prepare("UPDATE win_payments SET status='failed' WHERE payload=? AND status='pending'").bind(payload).run();
