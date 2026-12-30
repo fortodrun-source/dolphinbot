@@ -479,7 +479,23 @@ async function configureWin(env, message, args) {
   if (!isAdmin(message.from.id)) return send(env, message.chat.id, "⛔ Команда доступна только администраторам.");
   const settings = await getWinSettings(env);
   const action = String(args[0] || "show").toLowerCase();
-  if (action === "show") return send(env,message.chat.id,"🐬 <b>Настройки WIN</b>\n\n🎯 Шанс: <b>"+settings.chance+"%</b>\n⭐ Цена: <b>"+settings.cost+" XTR</b>\n🔌 Статус: <b>"+(settings.enabled?"Включена":"Выключена")+"</b>\n\n<code>/zovwin chance 0.01</code>\n<code>/zovwin cost 2</code>\n<code>/zovwin on</code> / <code>/zovwin off</code>");
+  if (action === "webhook") {
+    try {
+      const info = await tg(env, "getWebhookInfo");
+      if (!info.url) return send(env,message.chat.id,"⚠️ Webhook не настроен. Открой /setup и установи webhook.");
+      await tg(env, "setWebhook", {
+        url: info.url,
+        secret_token: env.WEBHOOK_SECRET,
+        allowed_updates: ["message", "callback_query", "pre_checkout_query", "my_chat_member", "chat_member"]
+      });
+      const checked = await tg(env, "getWebhookInfo");
+      return send(env,message.chat.id,"🐬 Webhook обновлён.\n📨 pre_checkout_query включён.\n⏳ Ожидающих обновлений: <b>"+Number(checked.pending_update_count||0)+"</b>");
+    } catch (error) {
+      console.error("win_webhook_repair_failed",String(error?.message||error).slice(0,250));
+      return send(env,message.chat.id,"⚠️ Не удалось обновить webhook: <code>"+esc(error?.message||"ошибка Telegram API")+"</code>");
+    }
+  }
+  if (action === "show") return send(env,message.chat.id,"🐬 <b>Настройки WIN</b>\n\n🎯 Шанс: <b>"+settings.chance+"%</b>\n⭐ Цена: <b>"+settings.cost+" XTR</b>\n🔌 Статус: <b>"+(settings.enabled?"Включена":"Выключена")+"</b>\n\n<code>/zovwin chance 0.01</code>\n<code>/zovwin cost 2</code>\n<code>/zovwin on</code> / <code>/zovwin off</code>\n<code>/zovwin webhook</code> — починить приём оплат");
   if (action === "chance") {
     const chance=Number(args[1]);
     if (!Number.isFinite(chance)||chance<=0||chance>100) return send(env,message.chat.id,"🐬 Шанс должен быть больше 0 и не выше 100%. Пример: <code>/zovwin chance 0.01</code>.");
@@ -606,7 +622,7 @@ async function handleUpdate(update, env) {
     try {
       const invoice = { chat_id: message.chat.id, title: "🐬 WIN — прокрутка",
         description: "Оплати прокрутку и попробуй выбить джекпот! При выигрыше администратор свяжется с тобой для выдачи приза.",
-        payload, provider_token: "", currency: "XTR", prices: [{ label: "Одна прокрутка WIN", amount: settings.cost }],
+        payload, currency: "XTR", prices: [{ label: "Одна прокрутка WIN", amount: settings.cost }],
         start_parameter: "win" };
       if (message.message_thread_id) invoice.message_thread_id = message.message_thread_id;
       return await tg(env, "sendInvoice", invoice);
