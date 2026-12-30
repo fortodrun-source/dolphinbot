@@ -9,7 +9,7 @@ let extensionSchemaPromise = null;
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (url.pathname === "/health") return json({ ok: true, service: "DolphinHelp", version: "0.7.0" });
+    if (url.pathname === "/health") return json({ ok: true, service: "DolphinHelp", version: "0.8.0" });
     if (url.pathname === "/app") return Response.redirect(url.origin + "/app/", 302);
     if (url.pathname.startsWith("/app/")) {
       if (!env.ASSETS) return new Response("Mini App assets are not configured", { status: 503 });
@@ -604,7 +604,7 @@ async function handleWinPayment(env,message) {
     await env.DB.prepare("INSERT INTO win_payments(payload,user_id,chat_id,username,display_name,amount,status,created_at) VALUES(?,?,?,?,?,?,'pending',?)")
       .bind(payload, uid, chatId, message.from.username || null, displayName(message.from), settings.cost, now()).run();
     try {
-      return tg(env, "sendInvoice", { chat_id: message.chat.id, title: "🐬 WIN — прокрутка",
+      return await tg(env, "sendInvoice", { chat_id: message.chat.id, title: "🐬 WIN — прокрутка",
         description: "Попробуй выбить джекпот! Шанс: " + settings.chance + "%. При выигрыше администратор свяжется с тобой для выдачи приза.",
         payload, provider_token: "", currency: "XTR", prices: [{ label: "Одна прокрутка WIN", amount: settings.cost }] });
     } catch (error) {
@@ -1445,16 +1445,16 @@ async function finishGiveaway(env, lot, manual = false) {
   for (let offset = 0; offset < winners.length; offset += pageSize) {
     pages.push(winners.slice(offset, offset + pageSize).map((winner, index) => {
       const place = offset + index + 1;
-      const name = esc(String(winner.display_name || "Участник").replace(/[\\r\\n]/g, " ").slice(0, 48));
-      const username = winner.username ? " / @" + esc(String(winner.username).replace(/[\\r\\n]/g, " ").slice(0, 32)) : "";
+      const name = esc(String(winner.display_name || "Участник").replace(/[\\r\n]/g, " ").slice(0, 48));
+      const username = winner.username ? " / @" + esc(String(winner.username).replace(/[\\r\n]/g, " ").slice(0, 32)) : "";
       return `${place}. ${name}${username}`;
-    }).join("\\n"));
+    }).join("\n"));
   }
   const totalPages = Math.max(1, pages.length);
   const firstPage = pages[0] || "Победителей нет.";
   const resultsText = winners.length
-    ? `<b>🐬 Результаты розыгрыша #${current.id}</b>\\n🎁 Приз: <b>${esc(current.prize)}</b>\\n\\n<b>Победители:</b>\\n${firstPage}${totalPages > 1 ? `\\n\\n<i>Часть 1 из ${totalPages}. Продолжение ниже.</i>` : ""}\\n\\nПоздравляем победителей! А всем остальным спасибо за участие — впереди ещё много розыгрышей. 🐬`
-    : `<b>🐬 Розыгрыш #${current.id} завершён</b>\\n🎁 Приз: <b>${esc(current.prize)}</b>\\n\\nУчастников не оказалось, поэтому победители не определены. Спасибо, что заглянули! 🐬`;
+    ? `<b>🐬 Результаты розыгрыша #${current.id}</b>\n🎁 Приз: <b>${esc(current.prize)}</b>\n\n<b>Победители:</b>\n${firstPage}${totalPages > 1 ? `\n\n<i>Часть 1 из ${totalPages}. Продолжение ниже.</i>` : ""}\n\nПоздравляем победителей! А всем остальным спасибо за участие — впереди ещё много розыгрышей. 🐬`
+    : `<b>🐬 Розыгрыш #${current.id} завершён</b>\n🎁 Приз: <b>${esc(current.prize)}</b>\n\nУчастников не оказалось, поэтому победители не определены. Спасибо, что заглянули! 🐬`;
 
   let resultPost;
   try {
