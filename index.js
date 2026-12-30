@@ -550,13 +550,24 @@ async function handleWinPayment(env,message) {
   await env.DB.prepare("UPDATE win_payments SET won=? WHERE payload=?").bind(won?1:0,payload).run();
   const player=esc(displayName(message.from));
   const username=message.from.username?" (@"+esc(message.from.username)+")":"";
+  const symbols=["🐬","💎","🍀","⭐","🍒","🌊"];
+  let spin;
   if (won) {
-    await send(env,message.chat.id,"🎉 <b>ДЖЕКПОТ!</b>\n\n👤 Игрок: <b>"+player+username+"</b>\n\n🐬 Вы выбили джекпот! Скоро вам напишет один из администраторов для выдачи приза. Ожидайте!");
+    const prizeSymbol=symbols[crypto.getRandomValues(new Uint32Array(1))[0]%symbols.length];
+    spin=[prizeSymbol,prizeSymbol,prizeSymbol];
+  } else {
+    do {
+      spin=Array.from({length:3},()=>symbols[crypto.getRandomValues(new Uint32Array(1))[0]%symbols.length]);
+    } while (spin.every(symbol=>symbol===spin[0]));
+  }
+  const reel=spin.join("　");
+  if (won) {
+    await send(env,message.chat.id,"🎰 <b>WIN — РЕЗУЛЬТАТ</b>\n👤 Игрок: <b>"+player+username+"</b>\n\n"+reel+"\n\n🎉 <b>ДЖЕКПОТ!</b>\n🐬 Вы выбили джекпот! Скоро вам напишет один из администраторов для выдачи приза. Ожидайте!");
     for (const admin of ADMIN_IDS) {
-      try { await send(env,admin,"🚨 <b>WIN — ДЖЕКПОТ!</b>\n👤 Победитель: <b>"+player+username+"</b>\n🆔 ID: <code>"+esc(message.from.id)+"</code>\n⭐ Оплата: "+Number(payment.total_amount)+" XTR. Приз выдаётся вручную."); } catch {}
+      try { await send(env,admin,"🚨 <b>WIN — ДЖЕКПОТ!</b>\n👤 Победитель: <b>"+player+username+"</b>\n🆔 ID: <code>"+esc(message.from.id)+"</code>\n⭐ Оплата: "+Number(payment.total_amount)+" XTR. Приз выдаётся вручную.\n🎰 Выпало: "+reel); } catch {}
     }
   } else {
-    await send(env,message.chat.id,"🎰 <b>WIN</b>\n👤 Игрок: <b>"+player+username+"</b>\n\nНа этот раз джекпот не выпал. Спасибо за прокрутку! Попробуй ещё раз 🐬");
+    await send(env,message.chat.id,"🎰 <b>WIN — РЕЗУЛЬТАТ</b>\n👤 Игрок: <b>"+player+username+"</b>\n\n"+reel+"\n\n😅 На этот раз джекпот не выпал. Спасибо за прокрутку! Попробуй ещё раз 🐬");
   }
 }
 
