@@ -476,6 +476,7 @@ async function getWinSettings(env) {
   return { chance: Math.max(0.000001, Math.min(100, Number(values.chance ?? 0.1) || 0.1)), cost: Math.max(1, Math.min(100000, Math.floor(Number(values.cost ?? 1) || 1))), enabled: values.enabled !== "0" };
 }
 async function configureWin(env, message, args) {
+  if (!isAdmin(message.from.id)) return send(env, message.chat.id, "⛔ Команда доступна только администраторам.");
   const settings = await getWinSettings(env);
   const action = String(args[0] || "show").toLowerCase();
   if (action === "show") return send(env,message.chat.id,"🐬 <b>Настройки WIN</b>\n\n🎯 Шанс: <b>"+settings.chance+"%</b>\n⭐ Цена: <b>"+settings.cost+" XTR</b>\n🔌 Статус: <b>"+(settings.enabled?"Включена":"Выключена")+"</b>\n\n<code>/zovwin chance 0.01</code>\n<code>/zovwin cost 2</code>\n<code>/zovwin on</code> / <code>/zovwin off</code>");
