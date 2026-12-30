@@ -74,6 +74,12 @@ async function ensureExtendedSchema(env) {
   if (extensionSchemaReady) return;
   if (extensionSchemaPromise) return extensionSchemaPromise;
   extensionSchemaPromise = (async () => {
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS win_settings (setting TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at INTEGER NOT NULL)`).run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS win_payments (
+    payload TEXT PRIMARY KEY,user_id TEXT NOT NULL,chat_id TEXT NOT NULL,username TEXT,display_name TEXT NOT NULL,
+    amount INTEGER NOT NULL,status TEXT NOT NULL DEFAULT 'pending',created_at INTEGER NOT NULL,paid_at INTEGER,won INTEGER
+  )`).run();
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_win_payments_user ON win_payments(user_id,created_at)").run();
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS bot_feature_flags (
     flag TEXT PRIMARY KEY,
     enabled INTEGER NOT NULL DEFAULT 0,
@@ -464,7 +470,66 @@ async function clearWizard(env, userId) {
   await env.DB.prepare("DELETE FROM wizard_sessions WHERE user_id=?").bind(String(userId)).run();
 }
 
-async function handleUpdate(update, env) {
+async function getWinSettings(env) {
+  const rows = await env.DB.prepare("SELECT setting,value FROM win_settings WHERE setting IN ('chance','cost','enabled')").all();
+  const values = Object.fromEntries((rows.results || []).map(row => [row.setting,row.value]));
+  return { chance: Math.max(0.000001, Math.min(100, Number(values.chance ?? 0.1) || 0.1)), cost: Math.max(1, Math.min(100000, Math.floor(Number(values.cost ?? 1) || 1))), enabled: values.enabled !== "0" };
+}
+async function configureWin(env, message, args) {
+  const settings = await getWinSettings(env);
+  const action = String(args[0] || "show").toLowerCase();
+  if (action === "show") return send(env,message.chat.id,"🐬 <b>Настройки WIN</b>\n\n🎯 Шанс: <b>"+settings.chance+"%</b>\n⭐ Цена: <b>"+settings.cost+" XTR</b>\n🔌 Статус: <b>"+(settings.enabled?"Включена":"Выключена")+"</b>\n\n<code>/zovwin chance 0.01</code>\n<code>/zovwin cost 2</code>\n<code>/zovwin on</code> / <code>/zovwin off</code>");
+  if (action === "chance") {
+    const chance=Number(args[1]);
+    if (!Number.isFinite(chance)||chance<=0||chance>100) return send(env,message.chat.id,"🐬 Шанс должен быть больше 0 и не выше 100%. Пример: <code>/zovwin chance 0.01</code>.");
+    await env.DB.prepare("INSERT INTO win_settings(setting,value,updated_at) VALUES('chance',?,?) ON CONFLICT(setting) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(String(chance),now()).run();
+    return send(env,message.chat.id,"🐬 Шанс джекпота установлен: <b>"+chance+"%</b>.");
+  }
+  if (action === "cost") {
+    const cost=Number(args[1]);
+    if (!Number.isSafeInteger(cost)||cost<1||cost>100000) return send(env,message.chat.id,"🐬 Цена должна быть целым числом от 1 до 100 000 Stars.");
+    await env.DB.prepare("INSERT INTO win_settings(setting,value,updated_at) VALUES('cost',?,?) ON CONFLICT(setting) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(String(cost),now()).run();
+    return send(env,message.chat.id,"🐬 Цена прокрутки: <b>"+cost+" ⭐</b>.");
+  }
+  if (action==="on"||action==="off") {
+    await env.DB.prepare("INSERT INTO win_settings(setting,value,updated_at) VALUES('enabled',?,?) ON CONFLICT(setting) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(action==="on"?"1":"0",now()).run();
+    return send(env,message.chat.id,action==="on"?"🐬 WIN включена.":"🐬 WIN выключена.");
+  }
+  return send(env,message.chat.id,"🐬 Неизвестная настройка. Отправь /zovwin для справки.");
+}
+async function handleWinPayment(env,message) {
+  const payment=message.successful_payment;
+  if (payment.currency!=="XTR") return;
+  const payload=String(payment.invoice_payload||"");
+  const row=await env.DB.prepare("SELECT * FROM win_payments WHERE payload=?").bind(payload).first();
+  if (!row||String(row.user_id)!==String(message.from.id)||Number(row.amount)!==Number(payment.total_amount)) {
+    console.error("win_payment_unmatched",String(message.from.id),payload.slice(0,80));
+    return send(env,message.chat.id,"⚠️ Платёж получен, но прокрутка не сопоставилась автоматически. Сохрани это сообщение и напиши администратору.");
+  }
+  const claimed=await env.DB.prepare("UPDATE win_payments SET status='paid',paid_at=? WHERE payload=? AND status='pending'").bind(now(),payload).run();
+  if (!claimed.meta.changes) return send(env,message.chat.id,"🐬 Эта оплата уже обработана.");
+  const settings=await getWinSettings(env);
+  const random=crypto.getRandomValues(new Uint32Array(1))[0]/0x100000000;
+  const won=random<settings.chance/100;
+  await env.DB.prepare("UPDATE win_payments SET won=? WHERE payload=?").bind(won?1:0,payload).run();
+  const player=esc(displayName(message.from));
+  const username=message.from.username?" (@"+esc(message.from.username)+")":"";
+  if (won) {
+    await send(env,message.chat.id,"🎉 <b>ДЖЕКПОТ!</b>\n\n👤 Игрок: <b>"+player+username+"</b>\n\n🐬 Вы выбили джекпот! Скоро вам напишет один из администраторов для выдачи приза. Ожидайте!");
+    for (const admin of ADMIN_IDS) {
+      try { await send(env,admin,"🚨 <b>WIN — ДЖЕКПОТ!</b>\n👤 Победитель: <b>"+player+username+"</b>\n🆔 ID: <code>"+esc(message.from.id)+"</code>\n⭐ Оплата: "+Number(payment.total_amount)+" XTR. Приз выдаётся вручную."); } catch {}
+    }
+  } else {
+    await send(env,message.chat.id,"🎰 <b>WIN</b>\n👤 Игрок: <b>"+player+username+"</b>\n\nНа этот раз джекпот не выпал. Спасибо за прокрутку! Попробуй ещё раз 🐬");
+  }
+}
+\nasync function handleUpdate(update, env) {
+  if (update.pre_checkout_query) {
+    const query = update.pre_checkout_query;
+    const row = await env.DB.prepare("SELECT user_id,status,amount FROM win_payments WHERE payload=?").bind(String(query.invoice_payload || "")).first();
+    const valid = row && String(row.user_id) === String(query.from.id) && row.status === "pending" && Number(row.amount) === Number(query.total_amount) && query.currency === "XTR";
+    return tg(env, "answerPreCheckoutQuery", { pre_checkout_query_id: query.id, ok: !!valid, ...(!valid ? { error_message: "Счёт устарел или не найден. Отправь /win ещё раз." } : {}) });
+  }
   if (update.callback_query) return handleCallback(update.callback_query, env);
   if (update.chat_member) return handleChatMemberUpdate(update.chat_member, env);
   if (update.my_chat_member) {
@@ -472,6 +537,7 @@ async function handleUpdate(update, env) {
     return;
   }
   const message = update.message;
+  if (message?.successful_payment) return handleWinPayment(env, message);
   if (!message?.from || message.from.is_bot) return;
   const uid = String(message.from.id);
   const chatId = String(message.chat.id);
@@ -529,6 +595,26 @@ async function handleUpdate(update, env) {
     const side = crypto.getRandomValues(new Uint32Array(1))[0] % 2 ? "Орёл" : "Решка";
     return send(env, message.chat.id, "🪙 Монетка решила: <b>" + side + "!</b> 🐬");
   }
+  if (command === "/win") {
+    if (!privateChat) return send(env, message.chat.id, "🐬 Оплата WIN проходит в личных сообщениях. Открой бота и отправь /win там.");
+    const settings = await getWinSettings(env);
+    if (!settings.enabled) return send(env, message.chat.id, "🐬 Игра WIN временно отключена администраторами.");
+    const payload = "win:" + uid + ":" + String(message.message_id) + ":" + String(now()) + ":" + Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2,"0")).join("");
+    await env.DB.prepare("INSERT INTO win_payments(payload,user_id,chat_id,username,display_name,amount,status,created_at) VALUES(?,?,?,?,?,?,'pending',?)")
+      .bind(payload, uid, chatId, message.from.username || null, displayName(message.from), settings.cost, now()).run();
+    try {
+      return tg(env, "sendInvoice", { chat_id: message.chat.id, title: "🐬 WIN — прокрутка",
+        description: "Попробуй выбить джекпот! Шанс: " + settings.chance + "%. При выигрыше администратор свяжется с тобой для выдачи приза.",
+        payload, provider_token: "", currency: "XTR", prices: [{ label: "Одна прокрутка WIN", amount: settings.cost }] });
+    } catch (error) {
+      await env.DB.prepare("UPDATE win_payments SET status='failed' WHERE payload=? AND status='pending'").bind(payload).run();
+      return send(env, message.chat.id, "🐬 Не удалось выставить счёт Telegram Stars. Попробуй позже.");
+    }
+  }
+  if (command === "/zovwin") {
+    if (!privateChat) return send(env, message.chat.id, "🐬 Настройки WIN доступны только в личных сообщениях с ботом.");
+    return configureWin(env, message, args);
+  }
   if (command === "/slots") {
     const symbols = ["🐬", "💎", "🍀", "⭐", "🍒", "🌊"];
     const dfvd = await env.DB.prepare("SELECT enabled FROM bot_feature_flags WHERE flag = 'dfvd'").first();
@@ -539,7 +625,9 @@ async function handleUpdate(update, env) {
     const jackpot = spin.every((value) => value === spin[0]);
     const pair = new Set(spin).size < 3;
     const result = jackpot ? "🏆 ДЖЕКПОТ! Три одинаковых символа!" : pair ? "✨ Два совпадения! Неплохо!" : "В этот раз без совпадений. Попробуй ещё!";
-    return send(env, message.chat.id, "🎰 <b>СЛОТЫ</b>\n\n" + spin.join("　") + "\n\n" + result);
+    const player = esc(displayName(message.from));
+    const username = message.from.username ? " (@" + esc(message.from.username) + ")" : "";
+    return send(env, message.chat.id, "🎰 <b>СЛОТЫ</b>\n👤 Игрок: <b>" + player + username + "</b>\n\n" + spin.join("　") + "\n\n" + result);
   }
   if (command === "/quiz") {
     const questions = [
