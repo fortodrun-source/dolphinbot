@@ -397,8 +397,7 @@ async function recordMemberMessage(env, message) {
   const body = String(message.text || message.caption || "");
   const trimmedBody = body.trim();
   const isCommand = /^\/[a-z0-9_]+(?:@\w+)?(?:\s|$)/i.test(trimmedBody);
-  // Telegram may deliver user messages with structured payloads and no text/caption.
-  const contentFields = [
+  // Telegram may deliver user messages with structured payloads and no text/caption.  const contentFields = [
     "text", "photo", "video", "document", "animation", "sticker", "voice", "audio",
     "video_note", "contact", "location", "venue", "poll", "dice", "game", "invoice",
     "successful_payment", "passport_data", "web_app_data", "story", "paid_media",
@@ -797,8 +796,7 @@ async function handleUpdate(update, env) {
   }
   if (command === "/warns") {
     const rows = await env.DB.prepare("SELECT reason,created_at FROM warnings WHERE chat_id=? AND user_id=? AND active=1 ORDER BY id DESC LIMIT 20").bind(chatId, targetId).all();
-    const list = rows.results.map((row, i) => `${i + 1}. ${esc(row.reason || "Без причины")} — ${esc(formatDate(row.created_at, env))}`).join("\n");
-    return send(env, message.chat.id, `🐬 Активные предупреждения: <b>${rows.results.length}</b>\n${list || "Пока чисто — предупреждений нет!"}`);
+    const list = rows.results.map((row, i) => `${i + 1}. ${esc(row.reason || "Без причины")} — ${esc(formatDate(row.created_at, env))}`).join("\n");    return send(env, message.chat.id, `🐬 Активные предупреждения: <b>${rows.results.length}</b>\n${list || "Пока чисто — предупреждений нет!"}`);
   }
   if (command === "/unwarn") {
     const row = await env.DB.prepare("SELECT id FROM warnings WHERE chat_id=? AND user_id=? AND active=1 ORDER BY id DESC LIMIT 1").bind(chatId, targetId).first();
@@ -1197,8 +1195,7 @@ async function processLotEditMessage(message, env, session, data, value) {
     const meta = await getGiveawayMeta(env, lot.id) || {};
     await editGiveawayPost(env, updated, meta).catch(error => console.error("giveaway_edit_post", lot.id, String(error.message || error).slice(0,180)));
   }
-  return send(env, message.chat.id, "🐬 Розыгрыш #" + lot.id + " обновлён. Новые настройки уже сохранены!");
-}
+  return send(env, message.chat.id, "🐬 Розыгрыш #" + lot.id + " обновлён. Новые настройки уже сохранены!");}
 async function endGiveawayCommand(env, message, args) {
   const id = Number(args[0]);
   if (!Number.isInteger(id)) return send(env, message.chat.id, "🐬 Формат команды: <code>/end_giveaway ID</code>. Удобнее завершать через /mylot.");
@@ -1209,6 +1206,7 @@ async function endGiveawayCommand(env, message, args) {
 }
 
 async function startDrawSelection(env, message, args) {
+  if (!isAdmin(message.from.id)) return send(env, message.chat.id, "🐬 Управление выбором победителей доступно только организаторам.");
   if (args[0]) {
     const id = Number(args[0]);
     const lot = await getGiveaway(env, id);
@@ -1241,6 +1239,7 @@ async function showDrawParticipants(env, chatId, id, page) {
   controls.push({ text: `${safePage + 1}/${pageCount}`, callback_data: `dr:page:${id}:${safePage}` });
   if (safePage + 1 < pageCount) controls.push({ text: "➡️", callback_data: `dr:page:${id}:${safePage + 1}` });
   keyboard.push(controls);
+  keyboard.push([{ text: "♻️ Сбросить выбор", callback_data: `dr:clear:${id}` }]);
   keyboard.push([{ text: "✅ Сохранить выбор", callback_data: `dr:done:${id}` }]);
   return send(env, chatId, `🐬 <b>Тихий выбор — розыгрыш #${id}</b>\nВсего участников: ${entries.results.length}\nНужно выбрать победителей: <b>${lot.winners_count}</b>\nУже выбрано: <b>${selected.length}</b>\n\nНажимай на участников, чтобы добавить или убрать отметку. Выбор увидят только организаторы.`, { reply_markup: { inline_keyboard: keyboard } });
 }
@@ -1443,6 +1442,14 @@ async function handleCallback(query, env) {
   }
   match = /^dr:pick:(\d+):(\d+):(\d+)$/.exec(data);
   if (match) return toggleDrawWinner(env, query, Number(match[1]), match[2], Number(match[3]));
+  match = /^dr:clear:(\d+)$/.exec(data);
+  if (match) {
+    const lot = await getGiveaway(env, Number(match[1]));
+    if (!lot || lot.status !== "active") return answerCb(env, query.id, "Розыгрыш уже завершён.", true);
+    await env.DB.prepare("UPDATE giveaway_meta SET selected_winners_json='[]' WHERE giveaway_id=?").bind(lot.id).run();
+    await answerCb(env, query.id, "Выбор сброшен. Теперь отметь других участников.");
+    return showDrawParticipants(env, query.message.chat.id, lot.id, 0);
+  }
   match = /^dr:done:(\d+)$/.exec(data);
   if (match) return confirmDrawSelection(env, query, Number(match[1]));
   return answerCb(env, query.id, "Неизвестное действие.", true);
