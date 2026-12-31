@@ -397,8 +397,8 @@ async function recordMemberMessage(env, message) {
   const body = String(message.text || message.caption || "");
   const trimmedBody = body.trim();
   const isCommand = /^\/[a-z0-9_]+(?:@\w+)?(?:\s|$)/i.test(trimmedBody);
-  // Telegram may deliver user messages with structured payloads and no text/caption.  const contentFields = [
-    "text", "photo", "video", "document", "animation", "sticker", "voice", "audio",
+  // Telegram may deliver user messages with structured payloads and no text/caption.
+  const contentFields = [    "text", "photo", "video", "document", "animation", "sticker", "voice", "audio",
     "video_note", "contact", "location", "venue", "poll", "dice", "game", "invoice",
     "successful_payment", "passport_data", "web_app_data", "story", "paid_media",
     "checklist", "gift", "unique_gift"
@@ -796,9 +796,9 @@ async function handleUpdate(update, env) {
   }
   if (command === "/warns") {
     const rows = await env.DB.prepare("SELECT reason,created_at FROM warnings WHERE chat_id=? AND user_id=? AND active=1 ORDER BY id DESC LIMIT 20").bind(chatId, targetId).all();
-    const list = rows.results.map((row, i) => `${i + 1}. ${esc(row.reason || "Без причины")} — ${esc(formatDate(row.created_at, env))}`).join("\n");    return send(env, message.chat.id, `🐬 Активные предупреждения: <b>${rows.results.length}</b>\n${list || "Пока чисто — предупреждений нет!"}`);
-  }
-  if (command === "/unwarn") {
+    const list = rows.results.map((row, i) => `${i + 1}. ${esc(row.reason || "Без причины")} — ${esc(formatDate(row.created_at, env))}`).join("\n");
+    return send(env, message.chat.id, `🐬 Активные предупреждения: <b>${rows.results.length}</b>\n${list || "Пока чисто — предупреждений нет!"}`);
+  }  if (command === "/unwarn") {
     const row = await env.DB.prepare("SELECT id FROM warnings WHERE chat_id=? AND user_id=? AND active=1 ORDER BY id DESC LIMIT 1").bind(chatId, targetId).first();
     if (!row) return send(env, message.chat.id, "🐬 У этого участника нет активных предупреждений.");
     await env.DB.prepare("UPDATE warnings SET active=0 WHERE id=?").bind(row.id).run();
@@ -1195,10 +1195,10 @@ async function processLotEditMessage(message, env, session, data, value) {
     const meta = await getGiveawayMeta(env, lot.id) || {};
     await editGiveawayPost(env, updated, meta).catch(error => console.error("giveaway_edit_post", lot.id, String(error.message || error).slice(0,180)));
   }
-  return send(env, message.chat.id, "🐬 Розыгрыш #" + lot.id + " обновлён. Новые настройки уже сохранены!");}
+  return send(env, message.chat.id, "🐬 Розыгрыш #" + lot.id + " обновлён. Новые настройки уже сохранены!");
+}
 async function endGiveawayCommand(env, message, args) {
-  const id = Number(args[0]);
-  if (!Number.isInteger(id)) return send(env, message.chat.id, "🐬 Формат команды: <code>/end_giveaway ID</code>. Удобнее завершать через /mylot.");
+  const id = Number(args[0]);  if (!Number.isInteger(id)) return send(env, message.chat.id, "🐬 Формат команды: <code>/end_giveaway ID</code>. Удобнее завершать через /mylot.");
   const lot = await getGiveaway(env, id);
   if (!lot) return send(env, message.chat.id, "🐬 Не нашёл такой розыгрыш.");
   if (!isAdmin(message.from.id)) return send(env, message.chat.id, "🐬 Недостаточно прав.");
