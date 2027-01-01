@@ -1209,7 +1209,6 @@ async function endGiveawayCommand(env, message, args) {
 }
 
 async function startDrawSelection(env, message, args) {
-  if (!isAdmin(message.from.id)) return send(env, message.chat.id, "🐬 Управление выбором победителей доступно только организаторам.");
   if (args[0]) {
     const id = Number(args[0]);
     const lot = await getGiveaway(env, id);
@@ -1242,7 +1241,6 @@ async function showDrawParticipants(env, chatId, id, page) {
   controls.push({ text: `${safePage + 1}/${pageCount}`, callback_data: `dr:page:${id}:${safePage}` });
   if (safePage + 1 < pageCount) controls.push({ text: "➡️", callback_data: `dr:page:${id}:${safePage + 1}` });
   keyboard.push(controls);
-  keyboard.push([{ text: "♻️ Сбросить выбор", callback_data: `dr:clear:${id}` }]);
   keyboard.push([{ text: "✅ Сохранить выбор", callback_data: `dr:done:${id}` }]);
   return send(env, chatId, `🐬 <b>Тихий выбор — розыгрыш #${id}</b>\nВсего участников: ${entries.results.length}\nНужно выбрать победителей: <b>${lot.winners_count}</b>\nУже выбрано: <b>${selected.length}</b>\n\nНажимай на участников, чтобы добавить или убрать отметку. Выбор увидят только организаторы.`, { reply_markup: { inline_keyboard: keyboard } });
 }
@@ -1445,14 +1443,6 @@ async function handleCallback(query, env) {
   }
   match = /^dr:pick:(\d+):(\d+):(\d+)$/.exec(data);
   if (match) return toggleDrawWinner(env, query, Number(match[1]), match[2], Number(match[3]));
-  match = /^dr:clear:(\d+)$/.exec(data);
-  if (match) {
-    const lot = await getGiveaway(env, Number(match[1]));
-    if (!lot || lot.status !== "active") return answerCb(env, query.id, "Розыгрыш уже завершён.", true);
-    await env.DB.prepare("UPDATE giveaway_meta SET selected_winners_json='[]' WHERE giveaway_id=?").bind(lot.id).run();
-    await answerCb(env, query.id, "Выбор сброшен. Теперь отметь других участников.");
-    return showDrawParticipants(env, query.message.chat.id, lot.id, 0);
-  }
   match = /^dr:done:(\d+)$/.exec(data);
   if (match) return confirmDrawSelection(env, query, Number(match[1]));
   return answerCb(env, query.id, "Неизвестное действие.", true);
