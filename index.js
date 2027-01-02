@@ -1201,15 +1201,19 @@ async function beginLotEdit(env, query, type, id) {
   const lot = await getGiveaway(env, id);
   if (!lot || lot.status !== "active") return answerCb(env, query.id, "Этот розыгрыш уже недоступен для изменения.", true);
   if (type === "editstart" && lot.message_id) return answerCb(env, query.id, "Пост уже опубликован — время публикации изменить нельзя.", true);
+  if (type === "editmedia" && lot.message_id) return answerCb(env, query.id, "Медиа можно заменить до публикации розыгрыша.", true);
   const config = {
-    edittext: ["lot_text", "🐬 Напиши новый текст-название розыгрыша (до 180 символов):"],
+    edittext: ["lot_text", "🐬 Напиши новое название розыгрыша (до 180 символов):"],
+    editdescription: ["lot_description", "🐬 Напиши новое описание (до 400 символов). Чтобы убрать описание, напиши <code>нет</code>:"],
+    editmedia: ["lot_media", "🐬 Пришли новую фотографию или видео. Чтобы убрать своё медиа и использовать стандартную обложку DolphinHelp, напиши <code>нет</code>:"],
     editbutton: ["lot_button", "🐬 Напиши новый текст кнопки участия (от 1 до 50 символов):"],
     editwinners: ["lot_winners", "🐬 Напиши новое количество победителей от 1 до 100:"],
-    editstart: ["lot_start", `🐬 Пришли новую дату публикации в формате <code>дд.мм.гггг чч:мм</code> (${esc(getTimeZone(env))}):`],
-    editend: ["lot_end", `🐬 Пришли новую дату завершения в формате <code>дд.мм.гггг чч:мм</code> (${esc(getTimeZone(env))}):`],
+    editstart: ["lot_start", "🐬 Пришли новую дату публикации в формате <code>дд.мм.гггг чч:мм</code> (" + esc(getTimeZone(env)) + "):"],
+    editend: ["lot_end", "🐬 Пришли новую дату завершения в формате <code>дд.мм.гггг чч:мм</code> (" + esc(getTimeZone(env)) + "):"],
     editparticipants: ["lot_participants", "🐬 Напиши новый порог участников от 1 до 1 000 000:"],
     editrequired: ["lot_required", "🐬 Пришли @username или ID обязательных каналов через пробел/запятую (до 10). Напиши <code>нет</code>, чтобы убрать обязательную подписку. Бот должен быть администратором каждого канала:"]
   }[type];
+  if (!config) return answerCb(env, query.id, "Неизвестный параметр.", true);
   await saveWizard(env, query.from.id, config[0], { lot_id: Number(id) });
   await answerCb(env, query.id, "Жду новое значение в личном чате с ботом.");
   return send(env, query.from.id, config[1]);
@@ -1220,9 +1224,24 @@ async function processLotEditMessage(message, env, session, data, value) {
     await clearWizard(env, message.from.id);
     return send(env, message.chat.id, "🐬 Этот розыгрыш уже завершён или удалён. Вернись к списку через /mylot.");
   }
-  if (session.step === "lot_text") {
+  if (session.step === "lot_media" && lot.message_id) {
+    await clearWizard(env, message.from.id);
+    return send(env, message.chat.id, "🐬 Розыгрыш уже опубликован. Медиа можно менять до публикации.");
+  }
+  if (session.step === "lot_media") {
+    const photo = Array.isArray(message.photo) && message.photo.length ? message.photo[message.photo.length - 1] : null;
+    const video = message.video || null;
+    if (photo) await env.DB.prepare("UPDATE giveaway_meta SET media_type='photo',media_file_id=? WHERE giveaway_id=?").bind(photo.file_id, lot.id).run();
+    else if (video) await env.DB.prepare("UPDATE giveaway_meta SET media_type='video',media_file_id=? WHERE giveaway_id=?").bind(video.file_id, lot.id).run();
+    else if (["нет", "убрать", "удалить"].includes(value.toLowerCase())) await env.DB.prepare("UPDATE giveaway_meta SET media_type=NULL,media_file_id=NULL WHERE giveaway_id=?").bind(lot.id).run();
+    else return send(env, message.chat.id, "🐬 Пришли фотографию, видео или напиши <code>нет</code>.");
+  } else if (session.step === "lot_text") {
     if (value.length < 2 || value.length > 180) return send(env, message.chat.id, "🐬 Текст должен быть от 2 до 180 символов. Попробуй ещё раз:");
     await env.DB.prepare("UPDATE giveaways SET prize=? WHERE id=?").bind(value, lot.id).run();
+  } else if (session.step === "lot_description") {
+    if (value.length > 400) return send(env, message.chat.id, "🐬 Описание должно быть не длиннее 400 символов. Попробуй ещё раз:");
+    const description = ["нет", "убрать", "удалить"].includes(value.toLowerCase()) ? "" : value;
+    await env.DB.prepare("UPDATE giveaway_meta SET description=? WHERE giveaway_id=?").bind(description, lot.id).run();
   } else if (session.step === "lot_button") {
     if (value.length < 1 || value.length > 50) return send(env, message.chat.id, "🐬 Текст кнопки должен быть от 1 до 50 символов. Попробуй ещё раз:");
     await env.DB.prepare("UPDATE giveaway_meta SET button_text=? WHERE giveaway_id=?").bind(value, lot.id).run();
@@ -1253,10 +1272,15 @@ async function processLotEditMessage(message, env, session, data, value) {
   const updated = await getGiveaway(env, lot.id);
   if (updated.message_id) {
     const meta = await getGiveawayMeta(env, lot.id) || {};
-    await editGiveawayPost(env, updated, meta).catch(error => console.error("giveaway_edit_post", lot.id, String(error.message || error).slice(0,180)));
+    try { await editGiveawayPost(env, updated, meta); }
+    catch (error) {
+      console.error("giveaway_edit_post", lot.id, String(error.message || error).slice(0, 180));
+      return send(env, message.chat.id, "🐬 Настройки сохранены, но Telegram не смог обновить публикацию. Открой /mylot и проверь публикацию.");
+    }
   }
   return send(env, message.chat.id, "🐬 Розыгрыш #" + lot.id + " обновлён. Новые настройки уже сохранены!");
 }
+
 async function endGiveawayCommand(env, message, args) {
   const id = Number(args[0]);
   if (!Number.isInteger(id)) return send(env, message.chat.id, "🐬 Формат команды: <code>/end_giveaway ID</code>. Удобнее завершать через /mylot.");
