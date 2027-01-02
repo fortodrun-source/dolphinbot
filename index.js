@@ -765,7 +765,7 @@ async function handleUpdate(update, env) {
   if (command === "/newrz") {
     if (!privateChat) return send(env, message.chat.id, "🐬 Создание розыгрыша проходит в личных сообщениях. Напиши мне там /newrz. 🐬");
     await saveWizard(env, uid, "title", {});
-    return send(env, message.chat.id, "🐬 Начинаем новый розыгрыш! 🎁\n\n<b>1/8. Напиши название розыгрыша или приз:</b>");
+    return send(env, message.chat.id, "🐬 Начинаем новый розыгрыш! 🎁\n\n<b>1/11. Напиши название розыгрыша или приз:</b>");
   }
   if (command === "/mylot" || command === "/my_lots") {
     if (!privateChat) return send(env, message.chat.id, "🐬 Список розыгрышей удобнее открыть в личных сообщениях командой /mylot. 🐬");
@@ -907,7 +907,7 @@ function helpText(env = {}) {
   return `<b>🐬 DolphinHelp — памятка организатора</b>\n\n<b>🎁 Розыгрыши</b>\n/newrz — создать розыгрыш по шагам в личке: сейчас или по расписанию, завершение по времени или числу участников.\n/mylot — список и управление розыгрышами.\n/drun — скрытый выбор будущих победителей.\n/cancel — отменить текущий шаг.\n/end_giveaway ID — завершить розыгрыш вручную.\n\n<b>🛡 Модерация</b>\nКоманды отправляй ответом на сообщение участника.\n/warn причина — предупреждение (сообщение нарушителя удаляется).\n/warns — показать активные предупреждения.\n/unwarn — снять последнее предупреждение.\n/mute 15min причина — выдать мут.\n/unmute — снять мут.\n/ban 2day причина — временный бан.\n/ban причина — постоянный бан.\n/unban — снять бан.\n/kick — удалить участника из чата.\n\n<b>🐬 Команды для общения</b>\n/d текст — повторить текст или сообщение.\n/coin — подбросить монетку.\n/slots — сыграть в слоты.\n/quiz — случайная викторина.\n/rps — камень, ножницы, бумага.\n/8ball — магический шар.\n/roll [NdM] — бросить кубики, например /roll 2d6.\n/magic вопрос — получить случайный ответ.\n/choose вариант 1 | вариант 2 — случайный выбор.\n/compliment — доброе слово себе или собеседнику.\n/time — текущее время по Москве.\n\n<b>👥 Команды участников</b>\n/id — показать Telegram ID.\n/rang — ранг и прогресс по сообщениям.\n/info — сообщения и время в чате.\n/stars — приветствие организатора.\n\n<b>⏱ Форматы сроков</b>\n<code>15min</code> — 15 минут; <code>2h</code> — 2 часа; <code>7day</code> — 7 дней; <code>1m</code> — месяц (30 дней); <code>1years</code> — год.\n\n<b>📅 Часовой пояс</b>\nСейчас используется <code>${esc(getTimeZone(env))}</code>. Команда /timezone показывает настройку. Для смены измени переменную <code>TIME_ZONE</code> в Cloudflare Worker. Telegram не сообщает боту часовой пояс каждого пользователя.\nФормат ручной даты: <code>дд.мм.гггг чч:мм</code>.\n\n🐬 Управлять розыгрышами и модерацией могут только два назначенных организатора. Бот должен быть администратором нужного чата с правом публикации сообщений. Удачи! 🐬`;
 }
 async function promptPublishChoice(env, chatId) {
-  return send(env, chatId, `🐬 <b>5/8. Когда опубликовать розыгрыш?</b>\n\nМожно отправить пост сразу после заполнения анкеты или назначить дату публикации.`, {
+  return send(env, chatId, `🐬 <b>7/11. Когда опубликовать розыгрыш?</b>\n\nМожно отправить пост сразу после заполнения анкеты или назначить дату публикации.`, {
     reply_markup: { inline_keyboard: [
       [{ text: "🚀 Опубликовать сейчас", style: "success", callback_data: "wiz:publish:now" }],
       [{ text: "🗓 Запланировать публикацию", style: "primary", callback_data: "wiz:publish:schedule" }]
@@ -927,7 +927,7 @@ async function promptScheduleChoice(env, chatId) {
   });
 }
 async function promptFinishMode(env, chatId) {
-  return send(env, chatId, `🐬 <b>6/8. Как завершить розыгрыш?</b>\n\nВыбери завершение по дате и времени или автоматически, когда наберётся нужное число участников.`, {
+  return send(env, chatId, `🐬 <b>8/11. Как завершить розыгрыш?</b>\n\nВыбери завершение по дате и времени или автоматически, когда наберётся нужное число участников.`, {
     reply_markup: { inline_keyboard: [
       [{ text: "⏰ По времени", style: "primary", callback_data: "wiz:finish:time" }],
       [{ text: "👥 По количеству участников", style: "success", callback_data: "wiz:finish:participants" }]
@@ -975,7 +975,7 @@ async function processWizardMessage(message, env, session) {
     if (value.length < 1 || value.length > 50) return send(env, chatId, "🐬 Текст кнопки должен быть от 1 до 50 символов. Например: 🎁 Участвовать");
     data.button_text = value;
     await saveWizard(env, uid, "winners", data);
-    return send(env, chatId, "🐬 <b>4/8. Сколько будет победителей?</b> Напиши число от <b>1 до 100</b>:");
+    return send(env, chatId, "🐬 <b>6/11. Сколько будет победителей?</b> Напиши число от <b>1 до 100</b>:");
   }
   if (session.step === "winners") {
     const count = Number(value);
@@ -997,7 +997,7 @@ async function processWizardMessage(message, env, session) {
     data.ends_at = timestamp;
     data.finish_mode = "time";
     await saveWizard(env, uid, "required_channels", data);
-    return send(env, chatId, "🐬 <b>8/9. Нужны ли обязательные каналы для участия?</b>\nПришли @username или ID каналов через пробел или запятую (до 10). Если не нужны — напиши <code>нет</code>.\n\nБот должен быть администратором каждого обязательного канала.");
+    return send(env, chatId, "🐬 <b>10/11. Нужны ли обязательные каналы для участия?</b>\nПришли @username или ID каналов через пробел или запятую (до 10). Если не нужны — напиши <code>нет</code>.\n\nБот должен быть администратором каждого обязательного канала.");
   }
   if (session.step === "target_participants") {
     const count = Number(value);
@@ -1012,7 +1012,7 @@ async function processWizardMessage(message, env, session) {
     try { data.required_chats = await resolveRequiredChannels(env, value); }
     catch (error) { return send(env, chatId, "🐬 Не получилось проверить каналы: " + esc(error.message || "ошибка Telegram") + "\nПопробуй ещё раз или напиши <code>нет</code>."); }
     await saveWizard(env, uid, "target_chat", data);
-    return send(env, chatId, "🐬 <b>9/9. Куда публиковать розыгрыш?</b> Пришли <b>ID группы/канала</b> или <b>@username публичного канала</b>.\n\nБот должен быть администратором с правом публикации сообщений, а ты — администратором этого чата.");
+    return send(env, chatId, "🐬 <b>11/11. Куда публиковать розыгрыш?</b> Пришли <b>ID группы/канала</b> или <b>@username публичного канала</b>.\n\nБот должен быть администратором с правом публикации сообщений, а ты — администратором этого чата.");
   }
   if (session.step === "target_chat") return createGiveawayFromWizard(env, message, data, value);
   if (session.step.startsWith("lot_")) return processLotEditMessage(message, env, session, data, value);
@@ -1350,7 +1350,7 @@ async function handleCallback(query, env) {
     payload.button_style = style;
     await saveWizard(env, userId, "button_text", payload);
     await answerCb(env, query.id, `Цвет сохранён: ${style === "primary" ? "синий" : style === "success" ? "зелёный" : "красный"}.`);
-    return send(env, userId, "🐬 <b>3/8. Какой текст написать на кнопке участия?</b>\nНапример: 🎁 Участвовать или 🐬 Я в деле");
+    return send(env, userId, "🐬 <b>5/11. Какой текст написать на кнопке участия?</b>\nНапример: 🎁 Участвовать или 🐬 Я в деле");
   }
   if (data === "wiz:publish:now" || data === "wiz:publish:schedule") {
     const session = await getWizard(env, userId);
@@ -1391,12 +1391,12 @@ async function handleCallback(query, env) {
       payload.finish_mode = "time";
       await saveWizard(env, userId, "ends_at", payload);
       await answerCb(env, query.id, "Выбрано завершение по времени.");
-      return send(env, userId, `🐬 <b>7/8. Когда завершить розыгрыш?</b>\nВведи дату в формате <code>дд.мм.гггг чч:мм</code>.\nПример через день: <code>${formatDate(Math.max(now() + 86400, Number(payload.starts_at) + 3600), env)}</code>. Часовой пояс: <code>${esc(getTimeZone(env))}</code>.`);
+      return send(env, userId, `🐬 <b>9/11. Когда завершить розыгрыш?</b>\nВведи дату в формате <code>дд.мм.гггг чч:мм</code>.\nПример через день: <code>${formatDate(Math.max(now() + 86400, Number(payload.starts_at) + 3600), env)}</code>. Часовой пояс: <code>${esc(getTimeZone(env))}</code>.`);
     }
     payload.finish_mode = "participants";
     await saveWizard(env, userId, "target_participants", payload);
     await answerCb(env, query.id, "Выбрано завершение по количеству участников.");
-    return send(env, userId, "🐬 <b>7/8. Сколько человек должны нажать «Участвовать»?</b>\nНапиши число от 1 до 1 000 000. Когда будет достигнут этот порог, я автоматически завершу розыгрыш и опубликую результаты.");
+    return send(env, userId, "🐬 <b>9/11. Сколько человек должны нажать «Участвовать»?</b>\nНапиши число от 1 до 1 000 000. Когда будет достигнут этот порог, я автоматически завершу розыгрыш и опубликую результаты.");
   }
   if (data === "lot:list") {
     await answerCb(env, query.id, "Открываю список.");
