@@ -44,7 +44,8 @@ export default {
     if (update.pre_checkout_query) {
       const query = update.pre_checkout_query;
       try {
-        const row = await env.DB.prepare("SELECT user_id,status,amount FROM win_payments WHERE payload=?").bind(String(query.invoice_payload || "")).first();
+        const payload = String(query.invoice_payload || "");
+        const row = await env.DB.prepare("SELECT user_id,status,amount FROM win_payments WHERE payload=? UNION ALL SELECT user_id,status,amount FROM casino_topups WHERE payload=? LIMIT 1").bind(payload, payload).first();
         const valid = row && String(row.user_id) === String(query.from.id) && row.status === "pending" && Number(row.amount) === Number(query.total_amount) && query.currency === "XTR";
         await tg(env, "answerPreCheckoutQuery", { pre_checkout_query_id: query.id, ok: !!valid, ...(!valid ? { error_message: "Счёт устарел или не найден. Отправь /win ещё раз." } : {}) });
       } catch (error) {
@@ -99,6 +100,33 @@ async function ensureExtendedSchema(env) {
     amount INTEGER NOT NULL,status TEXT NOT NULL DEFAULT 'pending',created_at INTEGER NOT NULL,paid_at INTEGER,won INTEGER
   )`).run();
   await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_win_payments_user ON win_payments(user_id,created_at)").run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS casino_settings (
+    setting TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at INTEGER NOT NULL
+  )`).run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS casino_wallets (
+    user_id TEXT PRIMARY KEY,balance INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL
+  )`).run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS casino_topups (
+    payload TEXT PRIMARY KEY,user_id TEXT NOT NULL,amount INTEGER NOT NULL,status TEXT NOT NULL DEFAULT 'pending',
+    created_at INTEGER NOT NULL,paid_at INTEGER,charge_id TEXT
+  )`).run();
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_casino_topups_user ON casino_topups(user_id,created_at)").run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS casino_ledger (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,user_id TEXT NOT NULL,delta INTEGER NOT NULL,kind TEXT NOT NULL,
+    reference TEXT NOT NULL,details TEXT NOT NULL DEFAULT '',created_at INTEGER NOT NULL,UNIQUE(kind,reference)
+  )`).run();
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_casino_ledger_user ON casino_ledger(user_id,created_at)").run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS casino_rounds (
+    id TEXT PRIMARY KEY,user_id TEXT NOT NULL,chat_id TEXT NOT NULL,game TEXT NOT NULL,bet INTEGER NOT NULL,
+    payout INTEGER NOT NULL,outcome TEXT NOT NULL,created_at INTEGER NOT NULL
+  )`).run();
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_casino_rounds_user ON casino_rounds(user_id,created_at)").run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS casino_chat_settings (
+    chat_id TEXT PRIMARY KEY,enabled INTEGER NOT NULL DEFAULT 0,updated_at INTEGER NOT NULL
+  )`).run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS casino_players (
+    user_id TEXT PRIMARY KEY,accepted_at INTEGER NOT NULL
+  )`).run();
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS bot_feature_flags (
     flag TEXT PRIMARY KEY,
     enabled INTEGER NOT NULL DEFAULT 0,
@@ -540,6 +568,7 @@ async function handleWinPayment(env,message) {
   const payment=message.successful_payment;
   if (payment.currency!=="XTR") return;
   const payload=String(payment.invoice_payload||"");
+  if (payload.startsWith("casino:")) return handleCasinoTopupPayment(env, message, payment, payload);
   const row=await env.DB.prepare("SELECT * FROM win_payments WHERE payload=?").bind(payload).first();
   if (!row||String(row.user_id)!==String(message.from.id)||Number(row.amount)!==Number(payment.total_amount)) {
     console.error("win_payment_unmatched",String(message.from.id),payload.slice(0,80));
