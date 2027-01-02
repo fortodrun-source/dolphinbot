@@ -1077,12 +1077,24 @@ async function createLegacyGiveaway(env, message, args) {
   await env.DB.prepare("UPDATE giveaway_meta SET post_type=? WHERE giveaway_id=?").bind(post.photo ? "photo" : "text", id).run();
   return send(env, message.chat.id, `🐬 Быстрый розыгрыш #${id} создан! Итоги будут опубликованы автоматически. 🐬`);
 }
+function escapeWithin(value, limit) {
+  let result = "";
+  for (const character of String(value ?? "")) {
+    const escaped = esc(character);
+    if (result.length + escaped.length > limit) break;
+    result += escaped;
+  }
+  return result;
+}
 function giveawayPostText(giveaway, meta = {}, env = {}) {
   const finishLabel = giveaway.finish_mode === "participants"
     ? `когда наберётся ${Number(giveaway.target_participants) || 0} участников`
     : formatDate(giveaway.ends_at, env);
-  const description = meta.description ? `\n\n${esc(meta.description)}` : "";
-  return `<b>🐬 РОЗЫГРЫШ #${giveaway.id}</b>\n\n🎁 <b>${esc(giveaway.prize)}</b>${description}\n\n🏆 Победителей: <b>${giveaway.winners_count}</b>\n⏰ Завершение: <b>${esc(finishLabel)}</b>\n\nНажми кнопку ниже, чтобы принять участие. Желаю удачи! 🐬`;
+  const hasMedia = Boolean(meta.media_file_id && ["photo", "video"].includes(meta.media_type));
+  const prize = hasMedia ? escapeWithin(giveaway.prize, 250) : esc(giveaway.prize);
+  const descriptionText = hasMedia ? escapeWithin(meta.description || "", 250) : esc(meta.description || "");
+  const description = descriptionText ? `\n\n${descriptionText}` : "";
+  return `<b>🐬 РОЗЫГРЫШ #${giveaway.id}</b>\n\n🎁 <b>${prize}</b>${description}\n\n🏆 Победителей: <b>${giveaway.winners_count}</b>\n⏰ Завершение: <b>${esc(finishLabel)}</b>\n\nНажми кнопку ниже, чтобы принять участие. Желаю удачи! 🐬`;
 }
 async function giveawayKeyboard(id, meta = {}, env) {
   return { inline_keyboard: [[{ text: meta.button_text || "🎁 Участвовать", style: meta.button_style || "primary", callback_data: "join:" + id }]] };
