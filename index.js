@@ -963,10 +963,10 @@ async function processWizardMessage(message, env, session) {
     if (value.length < 2 || value.length > 180) return send(env, chatId, "🐬 Название должно быть от 2 до 180 символов. Попробуй ещё раз:");
     data.title = value;
     await saveWizard(env, uid, "description", data);
-    return send(env, chatId, "🐬 <b>2/10. Добавь описание розыгрыша</b> (до 700 символов). Напиши <code>нет</code>, если описание не нужно:");
+    return send(env, chatId, "🐬 <b>2/10. Добавь описание розыгрыша</b> (до 400 символов). Напиши <code>нет</code>, если описание не нужно:");
   }
   if (session.step === "description") {
-    if (value.length > 700) return send(env, chatId, "🐬 Описание слишком длинное. Максимум 700 символов:");
+    if (value.length > 400) return send(env, chatId, "🐬 Описание слишком длинное. Максимум 400 символов:");
     data.description = ["нет", "пропустить", "-"].includes(value.toLowerCase()) ? "" : value;
     await saveWizard(env, uid, "media", data);
     return send(env, chatId, "🐬 <b>3/10. Пришли фото или видео для красивого поста.</b>\nЕсли медиа не нужно — напиши <code>нет</code>.");
