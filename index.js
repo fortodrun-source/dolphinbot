@@ -1459,7 +1459,7 @@ async function handleCallback(query, env) {
     await answerCb(env, query.id, "Настройки розыгрыша.");
     return showGiveawayMenu(env, query.from.id, Number(match[1]));
   }
-  match = /^lot:(edittext|editbutton|editwinners|editstart|editend|editparticipants|editrequired):(\d+)$/.exec(data);
+  match = /^lot:(edittext|editdescription|editmedia|editbutton|editwinners|editstart|editend|editparticipants|editrequired):(\d+)$/.exec(data);
   if (match) return beginLotEdit(env, query, match[1], Number(match[2]));
   match = /^lot:refreshapp:([0-9]+)$/.exec(data);
   if (match) {
@@ -1508,12 +1508,69 @@ async function handleCallback(query, env) {
     await answerCb(env, query.id, "Цвет кнопки сохранён.");
     return send(env, query.from.id, `🐬 Цвет кнопки розыгрыша #${lot.id} обновлён!`);
   }
-  match = /^lot:participants:(\d+)$/.exec(data);
+  match = /^lot:stats:(\d+)$/.exec(data);
   if (match) {
-    await answerCb(env, query.id, "Собираю список участников.");
-    const rows = await env.DB.prepare("SELECT display_name,username FROM giveaway_entries WHERE giveaway_id=? AND valid=1 ORDER BY joined_at ASC LIMIT 50").bind(Number(match[1])).all();
-    const list = rows.results.map((row, i) => `${i + 1}. ${esc(row.display_name)}${row.username ? ` (@${esc(row.username)})` : ""}`).join("\n");
-    return send(env, query.from.id, `🐬 <b>Участники розыгрыша #${match[1]}</b>\n${list || "Пока участников нет."}`);
+    const id = Number(match[1]);
+    const lot = await getGiveaway(env, id);
+    if (!lot) return answerCb(env, query.id, "Розыгрыш не найден.", true);
+    const stats = await getGiveawayStats(env, id);
+    await answerCb(env, query.id, "Статистика готова.");
+    const body = "📊 <b>Статистика розыгрыша #" + id + "</b>\n🎁 Приз: <b>" + esc(lot.prize) + "</b>\n👥 Всего участников: <b>" + stats.total + "</b>\n🕐 За последний час: <b>" + stats.lastHour + "</b>\n📅 За последние сутки: <b>" + stats.lastDay + "</b>\nПервый участник: " + (stats.firstJoin ? esc(formatDate(stats.firstJoin, env)) : "—") + "\nПоследний участник: " + (stats.lastJoin ? esc(formatDate(stats.lastJoin, env)) : "—") + "\nСтатус: <b>" + lot.status + "</b>";
+    return send(env, query.from.id, body, { reply_markup: { inline_keyboard: [[{ text: "👀 Открыть список участников", callback_data: "lot:participants:" + id + ":0" }], [{ text: "↩️ К розыгрышу", callback_data: "lot:view:" + id }]] } });
+  }
+  match = /^lot:participants:(\d+)(?::(\d+))?$/.exec(data);
+  if (match) {
+    const id = Number(match[1]);
+    const page = Number(match[2] || 0);
+    const lot = await getGiveaway(env, id);
+    if (!lot) return answerCb(env, query.id, "Розыгрыш не найден.", true);
+    const stats = await getGiveawayStats(env, id);
+    const pageSize = 20;
+    const pageCount = Math.max(1, Math.ceil(stats.total / pageSize));
+    const safePage = Math.min(Math.max(0, page), pageCount - 1);
+    const rows = await env.DB.prepare("SELECT user_id,display_name,username,joined_at FROM giveaway_entries WHERE giveaway_id=? AND valid=1 ORDER BY joined_at ASC LIMIT ? OFFSET ?").bind(id, pageSize, safePage * pageSize).all();
+    const list = rows.results.map((row, i) => (safePage * pageSize + i + 1) + '. <a href="tg://user?id=' + esc(row.user_id) + '">' + esc(row.display_name) + '</a>' + (row.username ? " (@" + esc(row.username) + ")" : "") + " <i>— " + esc(formatDate(row.joined_at, env)) + "</i>").join("\n");
+    const keyboard = [];
+    const controls = [];
+    if (safePage > 0) controls.push({ text: "⬅️", callback_data: "lot:participants:" + id + ":" + (safePage - 1) });
+    controls.push({ text: (safePage + 1) + "/" + pageCount, callback_data: "lot:participants:" + id + ":" + safePage });
+    if (safePage + 1 < pageCount) controls.push({ text: "➡️", callback_data: "lot:participants:" + id + ":" + (safePage + 1) });
+    keyboard.push(controls);
+    keyboard.push([{ text: "📊 Статистика", callback_data: "lot:stats:" + id }, { text: "↩️ К розыгрышу", callback_data: "lot:view:" + id }]);
+    await answerCb(env, query.id, "Страница " + (safePage + 1) + " из " + pageCount);
+    return send(env, query.from.id, "👥 <b>Участники розыгрыша #" + id + "</b>\nВсего: <b>" + stats.total + "</b>\n\n" + (list || "Пока участников нет."), { reply_markup: { inline_keyboard: keyboard } });
+  }
+  match = /^lot:winners:(\d+)$/.exec(data);
+  if (match) {
+    const lot = await getGiveaway(env, Number(match[1]));
+    if (!lot || lot.status !== "finished") return answerCb(env, query.id, "Результаты ещё не готовы.", true);
+    const winners = JSON.parse(lot.result_json || "[]");
+    const list = winners.map((winner, i) => (i + 1) + '. <a href="tg://user?id=' + esc(winner.user_id) + '">' + esc(winner.display_name || "Участник") + "</a>" + (winner.username ? " (@" + esc(winner.username) + ")" : "")).join("\n");
+    await answerCb(env, query.id, "Победители загружены.");
+    return send(env, query.from.id, "🏆 <b>Победители розыгрыша #" + lot.id + "</b>\n" + (list || "Победителей нет."));
+  }
+  match = /^lot:cancel:(\d+)$/.exec(data);
+  if (match) {
+    const lot = await getGiveaway(env, Number(match[1]));
+    if (!lot || lot.status !== "active") return answerCb(env, query.id, "Розыгрыш уже не активен.", true);
+    await answerCb(env, query.id, "Подтверди отмену.");
+    return send(env, query.from.id, "🛑 <b>Отменить розыгрыш #" + lot.id + "?</b>\nУчастники больше не смогут присоединиться, итоги не будут опубликованы. Действие необратимо.", { reply_markup: { inline_keyboard: [[{ text: "Да, отменить", callback_data: "lot:cancelconfirm:" + lot.id }, { text: "Нет, оставить", callback_data: "lot:view:" + lot.id }]] } });
+  }
+  match = /^lot:cancelconfirm:(\d+)$/.exec(data);
+  if (match) {
+    const lot = await getGiveaway(env, Number(match[1]));
+    if (!lot || lot.status !== "active") return answerCb(env, query.id, "Розыгрыш уже не активен.", true);
+    const changed = await env.DB.prepare("UPDATE giveaways SET status='cancelled' WHERE id=? AND status='active'").bind(lot.id).run();
+    if (!changed.meta.changes) return answerCb(env, query.id, "Розыгрыш уже изменён.", true);
+    if (lot.message_id) {
+      const meta = await getGiveawayMeta(env, lot.id) || {};
+      const cancelledText = "<b>🛑 РОЗЫГРЫШ #" + lot.id + " ОТМЕНЁН</b>\n\n🎁 " + esc(lot.prize) + "\n\nОрганизатор отменил розыгрыш. Участие больше недоступно.";
+      const method = meta.post_type === "text" ? "editMessageText" : "editMessageCaption";
+      const field = meta.post_type === "text" ? "text" : "caption";
+      await tg(env, method, { chat_id: lot.chat_id, message_id: lot.message_id, [field]: cancelledText, parse_mode: "HTML", reply_markup: { inline_keyboard: [] } }).catch(error => console.error("giveaway_cancel_post", lot.id, String(error.message || error).slice(0, 160)));
+    }
+    await answerCb(env, query.id, "Розыгрыш отменён.");
+    return send(env, query.from.id, "🛑 Розыгрыш #" + lot.id + " отменён. Публикация больше не принимает участников.");
   }
   match = /^lot:finish:(\d+)$/.exec(data);
   if (match) {
