@@ -1006,7 +1006,7 @@ async function processWizardMessage(message, env, session) {
     data.finish_mode = "participants";
     data.ends_at = FAR_FUTURE_TIMESTAMP;
     await saveWizard(env, uid, "required_channels", data);
-    return send(env, chatId, "🐬 <b>8/9. Нужны ли обязательные каналы для участия?</b>\nПришли @username или ID каналов через пробел или запятую (до 10). Если не нужны — напиши <code>нет</code>.\n\nБот должен быть администратором каждого обязательного канала.");
+    return send(env, chatId, "🐬 <b>10/11. Нужны ли обязательные каналы для участия?</b>\nПришли @username или ID каналов через пробел или запятую (до 10). Если не нужны — напиши <code>нет</code>.\n\nБот должен быть администратором каждого обязательного канала.");
   }
   if (session.step === "required_channels") {
     try { data.required_chats = await resolveRequiredChannels(env, value); }
@@ -1540,14 +1540,25 @@ async function handleCallback(query, env) {
     await answerCb(env, query.id, "Страница " + (safePage + 1) + " из " + pageCount);
     return send(env, query.from.id, "👥 <b>Участники розыгрыша #" + id + "</b>\nВсего: <b>" + stats.total + "</b>\n\n" + (list || "Пока участников нет."), { reply_markup: { inline_keyboard: keyboard } });
   }
-  match = /^lot:winners:(\d+)$/.exec(data);
+  match = /^lot:winners:(\d+)(?::(\d+))?$/.exec(data);
   if (match) {
     const lot = await getGiveaway(env, Number(match[1]));
     if (!lot || lot.status !== "finished") return answerCb(env, query.id, "Результаты ещё не готовы.", true);
     const winners = JSON.parse(lot.result_json || "[]");
-    const list = winners.map((winner, i) => (i + 1) + '. <a href="tg://user?id=' + esc(winner.user_id) + '">' + esc(winner.display_name || "Участник") + "</a>" + (winner.username ? " (@" + esc(winner.username) + ")" : "")).join("\n");
+    const pageSize = 25;
+    const pageCount = Math.max(1, Math.ceil(winners.length / pageSize));
+    const page = Math.min(Math.max(0, Number(match[2] || 0), 0), pageCount - 1);
+    const shown = winners.slice(page * pageSize, (page + 1) * pageSize);
+    const list = shown.map((winner, i) => (page * pageSize + i + 1) + '. <a href="tg://user?id=' + esc(winner.user_id) + '">' + esc(winner.display_name || "Участник") + "</a>" + (winner.username ? " (@" + esc(winner.username) + ")" : "")).join("\n");
+    const keyboard = [];
+    const controls = [];
+    if (page > 0) controls.push({ text: "⬅️", callback_data: "lot:winners:" + lot.id + ":" + (page - 1) });
+    controls.push({ text: (page + 1) + "/" + pageCount, callback_data: "lot:winners:" + lot.id + ":" + page });
+    if (page + 1 < pageCount) controls.push({ text: "➡️", callback_data: "lot:winners:" + lot.id + ":" + (page + 1) });
+    keyboard.push(controls);
+    keyboard.push([{ text: "↩️ К розыгрышу", callback_data: "lot:view:" + lot.id }]);
     await answerCb(env, query.id, "Победители загружены.");
-    return send(env, query.from.id, "🏆 <b>Победители розыгрыша #" + lot.id + "</b>\n" + (list || "Победителей нет."));
+    return send(env, query.from.id, "🏆 <b>Победители розыгрыша #" + lot.id + "</b>\nСтраница " + (page + 1) + " из " + pageCount + "\n\n" + (list || "Победителей нет."), { reply_markup: { inline_keyboard: keyboard } });
   }
   match = /^lot:cancel:(\d+)$/.exec(data);
   if (match) {
