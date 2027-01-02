@@ -1258,13 +1258,15 @@ async function showDrawParticipants(env, chatId, id, page) {
   const lot = await getGiveaway(env, id);
   if (!lot || lot.status !== "active") return send(env, chatId, "🐬 Розыгрыш уже завершён или не найден.");
   const meta = await getGiveawayMeta(env, id) || {};
-  const entries = await env.DB.prepare("SELECT user_id,username,display_name FROM giveaway_entries WHERE giveaway_id=? AND valid=1 ORDER BY joined_at ASC LIMIT 500").bind(id).all();
-  if (!entries.results.length) return send(env, chatId, `🐬 В розыгрыше #${id} пока нет участников.`);
+  const countRow = await env.DB.prepare("SELECT COUNT(*) AS n FROM giveaway_entries WHERE giveaway_id=? AND valid=1").bind(id).first();
+  const totalParticipants = Number(countRow?.n || 0);
+  if (!totalParticipants) return send(env, chatId, `🐬 В розыгрыше #${id} пока нет участников.`);
   const selected = JSON.parse(meta.selected_winners_json || "[]").map(String);
   const perPage = 15;
-  const pageCount = Math.max(1, Math.ceil(entries.results.length / perPage));
+  const pageCount = Math.max(1, Math.ceil(totalParticipants / perPage));
   const safePage = Math.min(Math.max(0, Number(page) || 0), pageCount - 1);
-  const current = entries.results.slice(safePage * perPage, (safePage + 1) * perPage);
+  const entries = await env.DB.prepare("SELECT user_id,username,display_name FROM giveaway_entries WHERE giveaway_id=? AND valid=1 ORDER BY joined_at ASC LIMIT ? OFFSET ?").bind(id, perPage, safePage * perPage).all();
+  const current = entries.results;
   const keyboard = current.map((entry) => [{
     text: `${selected.includes(String(entry.user_id)) ? "✅" : "▫️"} ${String(entry.display_name).slice(0, 36)}${entry.username ? ` (@${entry.username})` : ""}`,
     callback_data: `dr:pick:${id}:${entry.user_id}:${safePage}`
@@ -1276,7 +1278,7 @@ async function showDrawParticipants(env, chatId, id, page) {
   keyboard.push(controls);
   keyboard.push([{ text: "♻️ Сбросить выбор", callback_data: `dr:clear:${id}` }]);
   keyboard.push([{ text: "✅ Сохранить выбор", callback_data: `dr:done:${id}` }]);
-  return send(env, chatId, `🐬 <b>Тихий выбор — розыгрыш #${id}</b>\nВсего участников: ${entries.results.length}\nНужно выбрать победителей: <b>${lot.winners_count}</b>\nУже выбрано: <b>${selected.length}</b>\n\nНажимай на участников, чтобы добавить или убрать отметку. Выбор увидят только организаторы.`, { reply_markup: { inline_keyboard: keyboard } });
+  return send(env, chatId, `🐬 <b>Тихий выбор — розыгрыш #${id}</b>\nВсего участников: ${totalParticipants}\nНужно выбрать победителей: <b>${lot.winners_count}</b>\nУже выбрано: <b>${selected.length}</b>\n\nНажимай на участников, чтобы добавить или убрать отметку. Выбор увидят только организаторы.`, { reply_markup: { inline_keyboard: keyboard } });
 }
 async function toggleDrawWinner(env, query, id, userId, page) {
   const lot = await getGiveaway(env, id);
