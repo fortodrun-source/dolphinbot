@@ -1637,25 +1637,23 @@ async function finishGiveaway(env, lot, manual = false) {
     winners = [];
     while (pool.length && winners.length < current.winners_count) winners.push(pool.splice(randomIndex(pool.length), 1)[0]);
   }
+  const totalParticipants = entries.results.length;
   const resultJson = JSON.stringify(winners);
-  const claimed = await env.DB.prepare("UPDATE giveaways SET status='finished',result_json=? WHERE id=? AND status='active'").bind(resultJson, current.id).run();
-  if (!claimed.meta.changes) return;
-
   const pageSize = 30;
   const pages = [];
   for (let offset = 0; offset < winners.length; offset += pageSize) {
     pages.push(winners.slice(offset, offset + pageSize).map((winner, index) => {
       const place = offset + index + 1;
-      const name = esc(String(winner.display_name || "Участник").replace(/[\\r\n]/g, " ").slice(0, 48));
-      const username = winner.username ? " / @" + esc(String(winner.username).replace(/[\\r\n]/g, " ").slice(0, 32)) : "";
-      return `${place}. ${name}${username}`;
+      const name = esc(String(winner.display_name || "Участник").replace(/[\r\n]/g, " ").slice(0, 48));
+      const username = winner.username ? " / @" + esc(String(winner.username).replace(/[\r\n]/g, " ").slice(0, 32)) : "";
+      return place + '. <a href="tg://user?id=' + esc(winner.user_id) + '">' + name + "</a>" + username;
     }).join("\n"));
   }
   const totalPages = Math.max(1, pages.length);
   const firstPage = pages[0] || "Победителей нет.";
   const resultsText = winners.length
-    ? `<b>🐬 Результаты розыгрыша #${current.id}</b>\n🎁 Приз: <b>${esc(current.prize)}</b>\n\n<b>Победители:</b>\n${firstPage}${totalPages > 1 ? `\n\n<i>Часть 1 из ${totalPages}. Продолжение ниже.</i>` : ""}\n\nПоздравляем победителей! А всем остальным спасибо за участие — впереди ещё много розыгрышей. 🐬`
-    : `<b>🐬 Розыгрыш #${current.id} завершён</b>\n🎁 Приз: <b>${esc(current.prize)}</b>\n\nУчастников не оказалось, поэтому победители не определены. Спасибо, что заглянули! 🐬`;
+    ? "<b>🐬 Результаты розыгрыша #" + current.id + "</b>\n🎁 Приз: <b>" + esc(current.prize) + "</b>\n👥 Участников: <b>" + totalParticipants + "</b>\n🏆 Победителей: <b>" + winners.length + "</b>\n\n<b>Список победителей:</b>\n" + firstPage + (totalPages > 1 ? "\n\n<i>Часть 1 из " + totalPages + ". Продолжение ниже.</i>" : "") + "\n\nПоздравляем победителей! А всем остальным спасибо за участие — впереди ещё много розыгрышей. 🐬"
+    : "<b>🐬 Розыгрыш #" + current.id + " завершён</b>\n🎁 Приз: <b>" + esc(current.prize) + "</b>\n👥 Участников: <b>" + totalParticipants + "</b>\n\nУчастников оказалось недостаточно, чтобы определить победителей. Спасибо, что заглянули! 🐬";
 
   let resultPost;
   try {
