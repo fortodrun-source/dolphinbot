@@ -603,6 +603,280 @@ async function handleWinPayment(env,message) {
   }
 }
 
+
+const CASINO_DEFAULTS = {
+  enabled: 0, min_bet: 5, max_bet: 1000, min_topup: 10, max_topup: 10000,
+  flip_enabled: 1, dice_enabled: 1, slots_enabled: 1,
+  flip_mult: 1.9, dice_mult: 5.4, pair_mult: 1.85, triple_mult: 4, jackpot_mult: 12
+};
+async function getCasinoSettings(env) {
+  const rows = await env.DB.prepare("SELECT setting,value FROM casino_settings").all();
+  const values = Object.fromEntries((rows.results || []).map(row => [row.setting, row.value]));
+  const result = {};
+  for (const [key, fallback] of Object.entries(CASINO_DEFAULTS)) {
+    const value = values[key] === undefined ? fallback : Number(values[key]);
+    result[key] = Number.isFinite(value) ? value : fallback;
+  }
+  return result;
+}
+async function setCasinoSetting(env, key, value) {
+  await env.DB.prepare("INSERT INTO casino_settings(setting,value,updated_at) VALUES(?,?,?) ON CONFLICT(setting) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at")
+    .bind(key, String(value), now()).run();
+}
+async function getCasinoBalance(env, userId) {
+  await env.DB.prepare("INSERT OR IGNORE INTO casino_wallets(user_id,balance,created_at,updated_at) VALUES(?,0,?,?)").bind(String(userId), now(), now()).run();
+  const row = await env.DB.prepare("SELECT balance FROM casino_wallets WHERE user_id=?").bind(String(userId)).first();
+  return Number(row?.balance || 0);
+}
+async function casinoAccepted(env, userId) {
+  const row = await env.DB.prepare("SELECT accepted_at FROM casino_players WHERE user_id=?").bind(String(userId)).first();
+  return Boolean(row?.accepted_at);
+}
+async function casinoChatEnabled(env, message, settings) {
+  if (!settings.enabled) return false;
+  if (message.chat.type === "private") return true;
+  const row = await env.DB.prepare("SELECT enabled FROM casino_chat_settings WHERE chat_id=?").bind(String(message.chat.id)).first();
+  return Number(row?.enabled || 0) === 1;
+}
+function casinoRulesText(settings) {
+  return "🎲 <b>Игры DolphinHelp — 18+</b>\n\n" +
+    "Игровой баланс пополняется оплатой Telegram Stars по курсу 1 XTR = 1 игровой ⭐. Это внутренняя игровая единица: её нельзя вывести, перевести другому игроку или обменять на Telegram Stars/деньги.\n\n" +
+    "<b>Игры и выплаты (вместе со ставкой):</b>\n" +
+    "🪙 Монетка — угадай орла/решку, шанс 1/2, выплата x" + settings.flip_mult + ".\n" +
+    "🎲 Кубик — выигрыш только при 6, шанс 1/6, выплата x" + settings.dice_mult + ".\n" +
+    "🎰 Слоты — пара x" + settings.pair_mult + ", три одинаковых x" + settings.triple_mult + ", три дельфина x" + settings.jackpot_mult + ".\n\n" +
+    "Ставки: от " + settings.min_bet + " до " + settings.max_bet + " игровых ⭐. Играйте ответственно и только там, где это разрешено законом.";
+}
+async function handleCasinoCommand(env, message, args) {
+  const uid = String(message.from.id);
+  const privateChat = message.chat.type === "private";
+  const action = String(args[0] || "help").toLowerCase();
+  const settings = await getCasinoSettings(env);
+
+  if (action === "accept") {
+    if (!privateChat) return send(env, message.chat.id, "🐬 Подтверждение правил доступно только в личном чате с ботом. Напиши мне /casino accept.");
+    await env.DB.prepare("INSERT INTO casino_players(user_id,accepted_at) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET accepted_at=excluded.accepted_at")
+      .bind(uid, now()).run();
+    return send(env, message.chat.id, "✅ Правила и ограничение 18+ подтверждены. Теперь можно пополнить игровой баланс командой <code>/casino buy 50</code>. Игровые ⭐ не выводятся и не переводятся.");
+  }
+
+  if (action === "help" || action === "rules") {
+    const accepted = await casinoAccepted(env, uid);
+    const status = settings.enabled ? "включено" : "выключено администраторами";
+    return send(env, message.chat.id, casinoRulesText(settings) + "\n\nСтатус казино: <b>" + status + "</b>." +
+      (accepted ? "\n\nБаланс: <b>" + await getCasinoBalance(env, uid) + " игровых ⭐</b>." : "\n\nПеред первой игрой напиши <code>/casino accept</code> в личном чате с ботом, подтвердив, что тебе есть 18 лет и ты принимаешь правила." ) +
+      "\n\nКоманды:\n<code>/casino balance</code>\n<code>/casino buy 50</code> — только в личке\n<code>/casino flip 10 орёл</code>\n<code>/casino dice 10</code>\n<code>/casino slots 10</code>");
+  }
+
+  if (action === "balance") {
+    const balance = await getCasinoBalance(env, uid);
+    return send(env, message.chat.id, "🐬 Баланс: <b>" + balance + " игровых ⭐</b>.\nПополнить можно в личке: <code>/casino buy 50</code>.");
+  }
+
+  if (action === "buy") {
+    if (!privateChat) return send(env, message.chat.id, "🐬 Покупка игровых ⭐ доступна только в личном чате с ботом. Открой бота и отправь <code>/casino buy 50</code>.");
+    if (!await casinoAccepted(env, uid)) return send(env, message.chat.id, "🐬 Сначала прочитай правила и подтверди 18+: <code>/casino</code>, затем <code>/casino accept</code>.");
+    if (!settings.enabled) return send(env, message.chat.id, "🐬 Игры сейчас отключены администраторами.");
+    const amount = Number(args[1]);
+    if (!Number.isSafeInteger(amount) || amount < settings.min_topup || amount > settings.max_topup) {
+      return send(env, message.chat.id, "🐬 Укажи сумму от " + settings.min_topup + " до " + settings.max_topup + " Telegram Stars. Например: <code>/casino buy 50</code>.");
+    }
+    const nonce = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, "0")).join("");
+    const payload = "casino:" + uid + ":" + now() + ":" + nonce;
+    await env.DB.prepare("INSERT INTO casino_topups(payload,user_id,amount,status,created_at) VALUES(?,?,?,'pending',?)")
+      .bind(payload, uid, amount, now()).run();
+    try {
+      return await tg(env, "sendInvoice", {
+        chat_id: message.chat.id,
+        title: "Игровые ⭐ DolphinHelp",
+        description: "Пополнение внутреннего игрового баланса. Игровые единицы не выводятся, не переводятся и не обмениваются обратно.",
+        payload,
+        currency: "XTR",
+        prices: [{ label: amount + " игровых ⭐", amount }],
+        start_parameter: "casino"
+      });
+    } catch (error) {
+      await env.DB.prepare("UPDATE casino_topups SET status='failed' WHERE payload=? AND status='pending'").bind(payload).run();
+      console.error("casino_invoice_failed", String(error?.message || error).slice(0, 250));
+      return send(env, message.chat.id, "🐬 Не удалось выставить счёт Telegram Stars. Попробуй позже.");
+    }
+  }
+
+  if (!["flip", "dice", "slots"].includes(action)) {
+    return send(env, message.chat.id, "🐬 Неизвестная игра. Напиши <code>/casino</code>, чтобы увидеть правила и команды.");
+  }
+  if (!await casinoAccepted(env, uid)) return send(env, message.chat.id, "🐬 Сначала подтверди 18+ и правила в личке с ботом: <code>/casino accept</code>.");
+  if (!await casinoChatEnabled(env, message, settings)) {
+    return send(env, message.chat.id, message.chat.type === "private" ? "🐬 Игры сейчас отключены администраторами." : "🐬 Казино в этом чате выключено. Администратор может включить его через <code>/casinoadmin chat on</code>.");
+  }
+  const gameEnabled = action === "flip" ? settings.flip_enabled : action === "dice" ? settings.dice_enabled : settings.slots_enabled;
+  if (!gameEnabled) return send(env, message.chat.id, "🐬 Эта игра временно отключена администраторами.");
+  const bet = Number(args[1]);
+  if (!Number.isSafeInteger(bet) || bet < settings.min_bet || bet > settings.max_bet) {
+    return send(env, message.chat.id, "🐬 Ставка должна быть целым числом от " + settings.min_bet + " до " + settings.max_bet + " игровых ⭐.");
+  }
+  if (action === "flip" && !["орёл", "орел", "решка", "heads", "tails"].includes(String(args[2] || "").toLowerCase())) {
+    return send(env, message.chat.id, "🐬 Выбери сторону: <code>/casino flip 10 орёл</code> или <code>/casino flip 10 решка</code>.");
+  }
+  return playCasinoGame(env, message, action, bet, args[2], settings);
+}
+async function playCasinoGame(env, message, game, bet, choice, settings) {
+  const userId = String(message.from.id);
+  const chatId = String(message.chat.id);
+  const balance = await getCasinoBalance(env, userId);
+  if (balance < bet) return send(env, chatId, "🐬 Недостаточно игровых ⭐. Баланс: <b>" + balance + "</b>. Пополнить в личке: <code>/casino buy 50</code>.");
+
+  let outcome = "";
+  let payout = 0;
+  let display = "";
+  if (game === "flip") {
+    const result = randomIndex(2) === 0 ? "орёл" : "решка";
+    const chosen = ["орёл", "орел", "heads"].includes(String(choice || "").toLowerCase()) ? "орёл" : "решка";
+    const won = result === chosen;
+    payout = won ? Math.floor(bet * settings.flip_mult) : 0;
+    outcome = "выпало " + result + ", выбрано " + chosen + (won ? ", выигрыш" : ", проигрыш");
+    display = "🪙 Выпало: <b>" + (result === "орёл" ? "ОРЁЛ" : "РЕШКА") + "</b>\nТвой выбор: " + (chosen === "орёл" ? "орёл" : "решка");
+  } else if (game === "dice") {
+    const roll = randomIndex(6) + 1;
+    const won = roll === 6;
+    payout = won ? Math.floor(bet * settings.dice_mult) : 0;
+    outcome = "выпало " + roll + (won ? ", выигрыш" : ", проигрыш");
+    display = "🎲 Выпало: <b>" + roll + "</b>\nДля выигрыша нужна шестёрка.";
+  } else {
+    const symbols = ["🐬", "💎", "🍀", "⭐", "🍒", "🌊"];
+    const spin = Array.from({ length: 3 }, () => symbols[randomIndex(symbols.length)]);
+    const triple = spin[0] === spin[1] && spin[1] === spin[2];
+    const pair = new Set(spin).size === 2;
+    const jackpot = triple && spin[0] === "🐬";
+    const multiplier = jackpot ? settings.jackpot_mult : triple ? settings.triple_mult : pair ? settings.pair_mult : 0;
+    payout = multiplier > 0 ? Math.floor(bet * multiplier) : 0;
+    outcome = "выпало " + spin.join(" ") + ", множитель x" + multiplier;
+    display = "🎰 " + spin.join("　") + (multiplier > 0 ? "\nМножитель: <b>x" + multiplier + "</b>" : "\nСовпадений для выплаты нет.");
+  }
+
+  const delta = payout - bet;
+  const roundId = "game:" + userId + ":" + now() + ":" + Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, "0")).join("");
+  const details = JSON.stringify({ game, bet, payout, outcome });
+  let results;
+  try {
+    results = await env.DB.batch([
+      env.DB.prepare("UPDATE casino_wallets SET balance=balance+?,updated_at=? WHERE user_id=? AND balance>=?")
+        .bind(delta, now(), userId, bet),
+      env.DB.prepare("INSERT OR IGNORE INTO casino_ledger(user_id,delta,kind,reference,details,created_at) SELECT ?,?,'game',?,?,? WHERE changes()=1")
+        .bind(userId, delta, roundId, details, now()),
+      env.DB.prepare("INSERT INTO casino_rounds(id,user_id,chat_id,game,bet,payout,outcome,created_at) SELECT ?,?,?,?,?,?,?,? WHERE changes()=1")
+        .bind(roundId, userId, chatId, game, bet, payout, outcome, now())
+    ]);
+  } catch (error) {
+    console.error("casino_round_failed", String(error?.stack || error?.message || error).slice(0, 400));
+    return send(env, chatId, "🐬 Не удалось безопасно завершить раунд. Баланс не должен измениться; попробуй ещё раз.");
+  }
+  if (!Number(results?.[0]?.meta?.changes || 0)) {
+    const currentBalance = await getCasinoBalance(env, userId);
+    return send(env, chatId, "🐬 Ставка не принята: недостаточно средств. Баланс: <b>" + currentBalance + " игровых ⭐</b>.");
+  }
+  const newBalance = await getCasinoBalance(env, userId);
+  const won = payout > 0;
+  const player = esc(displayName(message.from));
+  const username = message.from.username ? " (@" + esc(message.from.username) + ")" : "";
+  return send(env, chatId,
+    (won ? "🎉 <b>ЕСТЬ ВЫИГРЫШ!</b>" : "😅 <b>В этот раз мимо</b>") +
+    "\n👤 Игрок: <b>" + player + username + "</b>\n" + display +
+    "\n\nСтавка: <b>" + bet + " ⭐</b>\nВыплата: <b>" + payout + " ⭐</b>\nИзменение баланса: <b>" + (delta >= 0 ? "+" : "") + delta + " ⭐</b>\nБаланс: <b>" + newBalance + " ⭐</b>");
+}
+async function handleCasinoTopupPayment(env, message, payment, payload) {
+  const uid = String(message.from.id);
+  const row = await env.DB.prepare("SELECT user_id,amount,status FROM casino_topups WHERE payload=?").bind(payload).first();
+  if (!row || String(row.user_id) !== uid || Number(row.amount) !== Number(payment.total_amount)) {
+    console.error("casino_topup_unmatched", uid, payload.slice(0, 80));
+    return send(env, message.chat.id, "⚠️ Платёж Stars получен, но пополнение не сопоставилось. Сохрани чек и напиши администратору.");
+  }
+  await env.DB.prepare("INSERT OR IGNORE INTO casino_wallets(user_id,balance,created_at,updated_at) VALUES(?,0,?,?)").bind(uid, now(), now()).run();
+  const results = await env.DB.batch([
+    env.DB.prepare("INSERT OR IGNORE INTO casino_ledger(user_id,delta,kind,reference,details,created_at) SELECT user_id,amount,'topup',payload,?,? FROM casino_topups WHERE payload=? AND user_id=? AND amount=? AND status='pending'")
+      .bind("Пополнение Telegram Stars; charge=" + String(payment.telegram_payment_charge_id || ""), now(), payload, uid, Number(payment.total_amount)),
+    env.DB.prepare("UPDATE casino_wallets SET balance=balance+?,updated_at=? WHERE user_id=? AND changes()=1")
+      .bind(Number(payment.total_amount), now(), uid),
+    env.DB.prepare("UPDATE casino_topups SET status='paid',paid_at=?,charge_id=? WHERE payload=? AND status='pending' AND changes()=1")
+      .bind(now(), String(payment.telegram_payment_charge_id || ""), payload)
+  ]);
+  if (!Number(results?.[2]?.meta?.changes || 0)) {
+    return send(env, message.chat.id, "🐬 Этот платёж уже обработан или пополнение отменено.");
+  }
+  const balance = await getCasinoBalance(env, uid);
+  return send(env, message.chat.id, "✅ <b>Баланс пополнен!</b>\nЗачислено: <b>" + Number(payment.total_amount) + " игровых ⭐</b>\nТекущий баланс: <b>" + balance + " игровых ⭐</b>\n\nИгровой баланс не является Telegram Stars и не выводится.");
+}
+async function configureCasino(env, message, args) {
+  if (!isAdmin(message.from.id)) return send(env, message.chat.id, "⛔ Команда доступна только администраторам.");
+  const action = String(args[0] || "show").toLowerCase();
+  const settings = await getCasinoSettings(env);
+  if (action === "show" || action === "help") {
+    return send(env, message.chat.id,
+      "🎛 <b>Управление играми</b>\nГлобальный статус: <b>" + (settings.enabled ? "ВКЛ" : "ВЫКЛ") + "</b>\n" +
+      "Ставка: " + settings.min_bet + "–" + settings.max_bet + " ⭐; пополнение: " + settings.min_topup + "–" + settings.max_topup + " XTR\n" +
+      "Монетка: " + (settings.flip_enabled ? "ON" : "OFF") + " / x" + settings.flip_mult + "\nКубик: " + (settings.dice_enabled ? "ON" : "OFF") + " / x" + settings.dice_mult +
+      "\nСлоты: " + (settings.slots_enabled ? "ON" : "OFF") + " / пара x" + settings.pair_mult + ", тройка x" + settings.triple_mult + ", 🐬 x" + settings.jackpot_mult +
+      "\n\n<code>/casinoadmin on|off</code>\n<code>/casinoadmin minbet 5</code> / <code>maxbet 1000</code>\n<code>/casinoadmin mintopup 10</code> / <code>maxtopup 10000</code>\n<code>/casinoadmin game flip|dice|slots on|off</code>\n<code>/casinoadmin payout flip|dice|pair|triple|jackpot 1.9</code>\n<code>/casinoadmin chat on|off</code> — в текущей группе\n<code>/casinoadmin chat -100123456 on</code> — из лички");
+  }
+  if (action === "on" || action === "off") {
+    await setCasinoSetting(env, "enabled", action === "on" ? 1 : 0);
+    return send(env, message.chat.id, action === "on" ? "🐬 Игры включены глобально. Для групп включи отдельно: <code>/casinoadmin chat on</code>." : "🐬 Все игры выключены.");
+  }
+  if (action === "minbet" || action === "maxbet" || action === "mintopup" || action === "maxtopup") {
+    const value = Number(args[1]);
+    const limits = { minbet: [1, 100000], maxbet: [1, 100000], mintopup: [1, 10000], maxtopup: [1, 10000] };
+    const [min, max] = limits[action];
+    if (!Number.isSafeInteger(value) || value < min || value > max) return send(env, message.chat.id, "🐬 Неверное значение. Допустимо от " + min + " до " + max + ".");
+    const key = ({ minbet: "min_bet", maxbet: "max_bet", mintopup: "min_topup", maxtopup: "max_topup" })[action];
+    if ((action === "minbet" && value > settings.max_bet) || (action === "maxbet" && value < settings.min_bet) ||
+        (action === "mintopup" && value > settings.max_topup) || (action === "maxtopup" && value < settings.min_topup)) {
+      return send(env, message.chat.id, "🐬 Минимум не может быть выше максимума, а максимум — ниже минимума.");
+    }
+    await setCasinoSetting(env, key, value);
+    return send(env, message.chat.id, "✅ Сохранено: <b>" + key + " = " + value + "</b>.");
+  }
+  if (action === "game") {
+    const game = String(args[1] || "").toLowerCase();
+    const enabled = String(args[2] || "").toLowerCase();
+    const key = ({ flip: "flip_enabled", dice: "dice_enabled", slots: "slots_enabled" })[game];
+    if (!key || !["on", "off"].includes(enabled)) return send(env, message.chat.id, "🐬 Формат: <code>/casinoadmin game flip|dice|slots on|off</code>.");
+    await setCasinoSetting(env, key, enabled === "on" ? 1 : 0);
+    return send(env, message.chat.id, "✅ Игра " + game + ": <b>" + enabled.toUpperCase() + "</b>.");
+  }
+  if (action === "payout") {
+    const game = String(args[1] || "").toLowerCase();
+    const value = Number(args[2]);
+    const limits = { flip: [1.01, 2], dice: [1.01, 6], pair: [1.01, 2], triple: [1.01, 30], jackpot: [1.01, 100] };
+    if (!limits[game] || !Number.isFinite(value) || value < limits[game][0] || value > limits[game][1]) {
+      return send(env, message.chat.id, "🐬 Формат: <code>/casinoadmin payout flip|dice|pair|triple|jackpot множитель</code>. Допустимые границы: flip 1.01–2, dice 1.01–6, pair 1.01–2, triple 1.01–30, jackpot 1.01–100.");
+    }
+    const key = ({ flip: "flip_mult", dice: "dice_mult", pair: "pair_mult", triple: "triple_mult", jackpot: "jackpot_mult" })[game];
+    await setCasinoSetting(env, key, value);
+    return send(env, message.chat.id, "✅ Множитель " + game + " установлен: <b>x" + value + "</b>. Множитель включает возврат ставки.");
+  }
+  if (action === "chat") {
+    let chatId, enabled;
+    if (message.chat.type === "private") {
+      chatId = String(args[1] || "");
+      enabled = String(args[2] || "").toLowerCase();
+      if (!/^-?\d+$/.test(chatId)) return send(env, message.chat.id, "🐬 Из лички укажи ID чата: <code>/casinoadmin chat -100123456 on</code>.");
+    } else {
+      chatId = String(message.chat.id);
+      enabled = String(args[1] || "").toLowerCase();
+    }
+    if (!["on", "off"].includes(enabled)) return send(env, message.chat.id, "🐬 Формат: <code>/casinoadmin chat on|off</code>.");
+    await env.DB.prepare("INSERT INTO casino_chat_settings(chat_id,enabled,updated_at) VALUES(?,?,?) ON CONFLICT(chat_id) DO UPDATE SET enabled=excluded.enabled,updated_at=excluded.updated_at")
+      .bind(chatId, enabled === "on" ? 1 : 0, now()).run();
+    return send(env, message.chat.id, "✅ Казино в чате <code>" + esc(chatId) + "</code>: <b>" + enabled.toUpperCase() + "</b>.");
+  }
+  if (action === "stats") {
+    const totals = await env.DB.prepare("SELECT COUNT(*) AS rounds,COALESCE(SUM(bet),0) AS wagered,COALESCE(SUM(payout),0) AS paid FROM casino_rounds").first();
+    const topups = await env.DB.prepare("SELECT COUNT(*) AS payments,COALESCE(SUM(amount),0) AS stars FROM casino_topups WHERE status='paid'").first();
+    return send(env, message.chat.id, "📊 <b>Статистика казино</b>\nРаундов: " + Number(totals?.rounds || 0) + "\nВсего ставок: " + Number(totals?.wagered || 0) + " игровых ⭐\nВыплачено в баланс: " + Number(totals?.paid || 0) + " игровых ⭐\nПлатежей пополнения: " + Number(topups?.payments || 0) + "\nПринято Telegram Stars: " + Number(topups?.stars || 0) + " XTR.");
+  }
+  return send(env, message.chat.id, "🐬 Неизвестная настройка. Отправь <code>/casinoadmin</code> для справки.");
+}
+
 async function handleUpdate(update, env) {
   if (update.pre_checkout_query) {
     const query = update.pre_checkout_query;
