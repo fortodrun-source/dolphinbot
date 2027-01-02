@@ -2,9 +2,9 @@ name: Validate Worker source
 
 on:
   push:
-    branches: [main, giveaway-redesign]
+    branches: [main, giveaway-redesign, stars-games]
   pull_request:
-    branches: [main]
+    branches: [main, giveaway-redesign]
 
 jobs:
   syntax:
