@@ -144,6 +144,9 @@ async function ensureExtendedSchema(env) {
   const metaColumns = await env.DB.prepare("PRAGMA table_info(giveaway_meta)").all();
   const existingMetaColumns = new Set((metaColumns.results || []).map((column) => column.name));
   if (!existingMetaColumns.has("post_type")) await env.DB.prepare("ALTER TABLE giveaway_meta ADD COLUMN post_type TEXT NOT NULL DEFAULT 'text'").run();
+  if (!existingMetaColumns.has("description")) await env.DB.prepare("ALTER TABLE giveaway_meta ADD COLUMN description TEXT NOT NULL DEFAULT ''").run();
+  if (!existingMetaColumns.has("media_type")) await env.DB.prepare("ALTER TABLE giveaway_meta ADD COLUMN media_type TEXT").run();
+  if (!existingMetaColumns.has("media_file_id")) await env.DB.prepare("ALTER TABLE giveaway_meta ADD COLUMN media_file_id TEXT").run();
   await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_giveaways_participant_due ON giveaways(status,finish_mode,target_participants)").run();
   extensionSchemaReady = true;
   })();
@@ -762,7 +765,7 @@ async function handleUpdate(update, env) {
   if (command === "/newrz") {
     if (!privateChat) return send(env, message.chat.id, "🐬 Создание розыгрыша проходит в личных сообщениях. Напиши мне там /newrz. 🐬");
     await saveWizard(env, uid, "title", {});
-    return send(env, message.chat.id, "🐬 Начинаем новый розыгрыш! 🎁\n\n<b>1/8. Напиши название розыгрыша или приз:</b>");
+    return send(env, message.chat.id, "🐬 Начинаем новый розыгрыш! 🎁\n\n<b>1/11. Напиши название розыгрыша или приз:</b>");
   }
   if (command === "/mylot" || command === "/my_lots") {
     if (!privateChat) return send(env, message.chat.id, "🐬 Список розыгрышей удобнее открыть в личных сообщениях командой /mylot. 🐬");
@@ -904,7 +907,7 @@ function helpText(env = {}) {
   return `<b>🐬 DolphinHelp — памятка организатора</b>\n\n<b>🎁 Розыгрыши</b>\n/newrz — создать розыгрыш по шагам в личке: сейчас или по расписанию, завершение по времени или числу участников.\n/mylot — список и управление розыгрышами.\n/drun — скрытый выбор будущих победителей.\n/cancel — отменить текущий шаг.\n/end_giveaway ID — завершить розыгрыш вручную.\n\n<b>🛡 Модерация</b>\nКоманды отправляй ответом на сообщение участника.\n/warn причина — предупреждение (сообщение нарушителя удаляется).\n/warns — показать активные предупреждения.\n/unwarn — снять последнее предупреждение.\n/mute 15min причина — выдать мут.\n/unmute — снять мут.\n/ban 2day причина — временный бан.\n/ban причина — постоянный бан.\n/unban — снять бан.\n/kick — удалить участника из чата.\n\n<b>🐬 Команды для общения</b>\n/d текст — повторить текст или сообщение.\n/coin — подбросить монетку.\n/slots — сыграть в слоты.\n/quiz — случайная викторина.\n/rps — камень, ножницы, бумага.\n/8ball — магический шар.\n/roll [NdM] — бросить кубики, например /roll 2d6.\n/magic вопрос — получить случайный ответ.\n/choose вариант 1 | вариант 2 — случайный выбор.\n/compliment — доброе слово себе или собеседнику.\n/time — текущее время по Москве.\n\n<b>👥 Команды участников</b>\n/id — показать Telegram ID.\n/rang — ранг и прогресс по сообщениям.\n/info — сообщения и время в чате.\n/stars — приветствие организатора.\n\n<b>⏱ Форматы сроков</b>\n<code>15min</code> — 15 минут; <code>2h</code> — 2 часа; <code>7day</code> — 7 дней; <code>1m</code> — месяц (30 дней); <code>1years</code> — год.\n\n<b>📅 Часовой пояс</b>\nСейчас используется <code>${esc(getTimeZone(env))}</code>. Команда /timezone показывает настройку. Для смены измени переменную <code>TIME_ZONE</code> в Cloudflare Worker. Telegram не сообщает боту часовой пояс каждого пользователя.\nФормат ручной даты: <code>дд.мм.гггг чч:мм</code>.\n\n🐬 Управлять розыгрышами и модерацией могут только два назначенных организатора. Бот должен быть администратором нужного чата с правом публикации сообщений. Удачи! 🐬`;
 }
 async function promptPublishChoice(env, chatId) {
-  return send(env, chatId, `🐬 <b>5/8. Когда опубликовать розыгрыш?</b>\n\nМожно отправить пост сразу после заполнения анкеты или назначить дату публикации.`, {
+  return send(env, chatId, `🐬 <b>7/11. Когда опубликовать розыгрыш?</b>\n\nМожно отправить пост сразу после заполнения анкеты или назначить дату публикации.`, {
     reply_markup: { inline_keyboard: [
       [{ text: "🚀 Опубликовать сейчас", style: "success", callback_data: "wiz:publish:now" }],
       [{ text: "🗓 Запланировать публикацию", style: "primary", callback_data: "wiz:publish:schedule" }]
@@ -924,7 +927,7 @@ async function promptScheduleChoice(env, chatId) {
   });
 }
 async function promptFinishMode(env, chatId) {
-  return send(env, chatId, `🐬 <b>6/8. Как завершить розыгрыш?</b>\n\nВыбери завершение по дате и времени или автоматически, когда наберётся нужное число участников.`, {
+  return send(env, chatId, `🐬 <b>8/11. Как завершить розыгрыш?</b>\n\nВыбери завершение по дате и времени или автоматически, когда наберётся нужное число участников.`, {
     reply_markup: { inline_keyboard: [
       [{ text: "⏰ По времени", style: "primary", callback_data: "wiz:finish:time" }],
       [{ text: "👥 По количеству участников", style: "success", callback_data: "wiz:finish:participants" }]
@@ -936,23 +939,43 @@ async function processWizardMessage(message, env, session) {
   const chatId = message.chat.id;
   const value = String(message.text || "").trim();
   const data = JSON.parse(session.data_json || "{}");
-  if (!value) return send(env, chatId, "🐬 Пришли, пожалуйста, текстом — так я смогу сохранить этот шаг.");
 
-  if (session.step === "title") {
-    if (value.length < 2 || value.length > 180) return send(env, chatId, "🐬 Название должно быть от 2 до 180 символов. Попробуй ещё раз:");
-    data.title = value;
+  if (session.step === "media") {
+    const photo = Array.isArray(message.photo) && message.photo.length ? message.photo[message.photo.length - 1] : null;
+    const video = message.video || null;
+    if (photo) { data.media_type = "photo"; data.media_file_id = photo.file_id; }
+    else if (video) { data.media_type = "video"; data.media_file_id = video.file_id; }
+    else if (["нет", "пропустить", "skip", "-"].includes(value.toLowerCase())) {
+      data.media_type = null; data.media_file_id = null;
+    } else {
+      return send(env, chatId, "🐬 Пришли фотографию или видео для поста. Если медиа не нужно — напиши <code>нет</code>.");
+    }
     await saveWizard(env, uid, "style", data);
-    return send(env, chatId, "🐬 <b>2/8. Выбери цвет кнопки участия:</b>\n\n🔵 Синий — основной цвет Telegram\n🟢 Зелёный — положительный цвет\n🔴 Красный — акцентный цвет", { reply_markup: { inline_keyboard: [
+    return send(env, chatId, "🐬 <b>4/11. Выбери цвет кнопки участия:</b>", { reply_markup: { inline_keyboard: [
       [{ text: "🔵 СИНИЙ", style: "primary", callback_data: "wiz:style:primary" }],
       [{ text: "🟢 ЗЕЛЁНЫЙ", style: "success", callback_data: "wiz:style:success" }],
       [{ text: "🔴 КРАСНЫЙ", style: "danger", callback_data: "wiz:style:danger" }]
     ] } });
   }
+  if (!value) return send(env, chatId, "🐬 Пришли, пожалуйста, текстом — так я смогу сохранить этот шаг.");
+
+  if (session.step === "title") {
+    if (value.length < 2 || value.length > 180) return send(env, chatId, "🐬 Название должно быть от 2 до 180 символов. Попробуй ещё раз:");
+    data.title = value;
+    await saveWizard(env, uid, "description", data);
+    return send(env, chatId, "🐬 <b>2/11. Добавь описание розыгрыша</b> (до 400 символов). Напиши <code>нет</code>, если описание не нужно:");
+  }
+  if (session.step === "description") {
+    if (value.length > 400) return send(env, chatId, "🐬 Описание слишком длинное. Максимум 400 символов:");
+    data.description = ["нет", "пропустить", "-"].includes(value.toLowerCase()) ? "" : value;
+    await saveWizard(env, uid, "media", data);
+    return send(env, chatId, "🐬 <b>3/11. Пришли фото или видео для красивого поста.</b>\nЕсли медиа не нужно — напиши <code>нет</code>.");
+  }
   if (session.step === "button_text") {
     if (value.length < 1 || value.length > 50) return send(env, chatId, "🐬 Текст кнопки должен быть от 1 до 50 символов. Например: 🎁 Участвовать");
     data.button_text = value;
     await saveWizard(env, uid, "winners", data);
-    return send(env, chatId, "🐬 <b>4/8. Сколько будет победителей?</b> Напиши число от <b>1 до 100</b>:");
+    return send(env, chatId, "🐬 <b>6/11. Сколько будет победителей?</b> Напиши число от <b>1 до 100</b>:");
   }
   if (session.step === "winners") {
     const count = Number(value);
@@ -974,7 +997,7 @@ async function processWizardMessage(message, env, session) {
     data.ends_at = timestamp;
     data.finish_mode = "time";
     await saveWizard(env, uid, "required_channels", data);
-    return send(env, chatId, "🐬 <b>8/9. Нужны ли обязательные каналы для участия?</b>\nПришли @username или ID каналов через пробел или запятую (до 10). Если не нужны — напиши <code>нет</code>.\n\nБот должен быть администратором каждого обязательного канала.");
+    return send(env, chatId, "🐬 <b>10/11. Нужны ли обязательные каналы для участия?</b>\nПришли @username или ID каналов через пробел или запятую (до 10). Если не нужны — напиши <code>нет</code>.\n\nБот должен быть администратором каждого обязательного канала.");
   }
   if (session.step === "target_participants") {
     const count = Number(value);
@@ -983,13 +1006,13 @@ async function processWizardMessage(message, env, session) {
     data.finish_mode = "participants";
     data.ends_at = FAR_FUTURE_TIMESTAMP;
     await saveWizard(env, uid, "required_channels", data);
-    return send(env, chatId, "🐬 <b>8/9. Нужны ли обязательные каналы для участия?</b>\nПришли @username или ID каналов через пробел или запятую (до 10). Если не нужны — напиши <code>нет</code>.\n\nБот должен быть администратором каждого обязательного канала.");
+    return send(env, chatId, "🐬 <b>10/11. Нужны ли обязательные каналы для участия?</b>\nПришли @username или ID каналов через пробел или запятую (до 10). Если не нужны — напиши <code>нет</code>.\n\nБот должен быть администратором каждого обязательного канала.");
   }
   if (session.step === "required_channels") {
     try { data.required_chats = await resolveRequiredChannels(env, value); }
     catch (error) { return send(env, chatId, "🐬 Не получилось проверить каналы: " + esc(error.message || "ошибка Telegram") + "\nПопробуй ещё раз или напиши <code>нет</code>."); }
     await saveWizard(env, uid, "target_chat", data);
-    return send(env, chatId, "🐬 <b>9/9. Куда публиковать розыгрыш?</b> Пришли <b>ID группы/канала</b> или <b>@username публичного канала</b>.\n\nБот должен быть администратором с правом публикации сообщений, а ты — администратором этого чата.");
+    return send(env, chatId, "🐬 <b>11/11. Куда публиковать розыгрыш?</b> Пришли <b>ID группы/канала</b> или <b>@username публичного канала</b>.\n\nБот должен быть администратором с правом публикации сообщений, а ты — администратором этого чата.");
   }
   if (session.step === "target_chat") return createGiveawayFromWizard(env, message, data, value);
   if (session.step.startsWith("lot_")) return processLotEditMessage(message, env, session, data, value);
@@ -1019,8 +1042,8 @@ async function createGiveawayFromWizard(env, message, data, targetInput) {
     VALUES(?,?,?,?,?,?,?,?,?,?)`)
     .bind(String(destination.id), String(message.from.id), data.title, data.winners_count, startsAt, endsAt, now(), finishMode, targetParticipants, JSON.stringify(data.required_chats || [])).run();
   const giveawayId = Number(insert.meta.last_row_id);
-  await env.DB.prepare("INSERT INTO giveaway_meta(giveaway_id,button_text,button_style,published,selected_winners_json,post_type) VALUES(?,?,?,?,?,?)")
-    .bind(giveawayId, data.button_text, data.button_style || "primary", 0, "[]", "text").run();
+  await env.DB.prepare("INSERT INTO giveaway_meta(giveaway_id,button_text,button_style,published,selected_winners_json,post_type,description,media_type,media_file_id) VALUES(?,?,?,?,?,?,?,?,?)")
+    .bind(giveawayId, data.button_text, data.button_style || "primary", 0, "[]", "text", data.description || "", data.media_type || null, data.media_file_id || null).run();
   await ensureChat(env, destination);
   await clearWizard(env, message.from.id);
   const finishLabel = finishMode === "time" ? formatDate(endsAt, env) : `после ${targetParticipants} участников`;
@@ -1054,11 +1077,24 @@ async function createLegacyGiveaway(env, message, args) {
   await env.DB.prepare("UPDATE giveaway_meta SET post_type=? WHERE giveaway_id=?").bind(post.photo ? "photo" : "text", id).run();
   return send(env, message.chat.id, `🐬 Быстрый розыгрыш #${id} создан! Итоги будут опубликованы автоматически. 🐬`);
 }
+function escapeWithin(value, limit) {
+  let result = "";
+  for (const character of String(value ?? "")) {
+    const escaped = esc(character);
+    if (result.length + escaped.length > limit) break;
+    result += escaped;
+  }
+  return result;
+}
 function giveawayPostText(giveaway, meta = {}, env = {}) {
   const finishLabel = giveaway.finish_mode === "participants"
     ? `когда наберётся ${Number(giveaway.target_participants) || 0} участников`
     : formatDate(giveaway.ends_at, env);
-  return `<b>🐬 РОЗЫГРЫШ #${giveaway.id}</b>\n\n🎁 <b>${esc(giveaway.prize)}</b>\n\n🏆 Победителей: <b>${giveaway.winners_count}</b>\n⏰ Завершение: <b>${esc(finishLabel)}</b>\n\nНажми кнопку ниже, чтобы принять участие. Желаю удачи! 🐬`;
+  const hasMedia = Boolean(meta.media_file_id && ["photo", "video"].includes(meta.media_type));
+  const prize = hasMedia ? escapeWithin(giveaway.prize, 250) : esc(giveaway.prize);
+  const descriptionText = hasMedia ? escapeWithin(meta.description || "", 250) : esc(meta.description || "");
+  const description = descriptionText ? `\n\n${descriptionText}` : "";
+  return `<b>🐬 РОЗЫГРЫШ #${giveaway.id}</b>\n\n🎁 <b>${prize}</b>${description}\n\n🏆 Победителей: <b>${giveaway.winners_count}</b>\n⏰ Завершение: <b>${esc(finishLabel)}</b>\n\nНажми кнопку ниже, чтобы принять участие. Желаю удачи! 🐬`;
 }
 async function giveawayKeyboard(id, meta = {}, env) {
   return { inline_keyboard: [[{ text: meta.button_text || "🎁 Участвовать", style: meta.button_style || "primary", callback_data: "join:" + id }]] };
@@ -1080,13 +1116,21 @@ async function sendGiveawayPhoto(env, chatId, caption, replyMarkup) {
 }
 async function sendGiveawayPost(env, lot, meta = {}) {
   const text = giveawayPostText(lot, meta, env);
-  return sendGiveawayPhoto(env, lot.chat_id, text, await giveawayKeyboard(lot.id, meta, env));
+  const replyMarkup = await giveawayKeyboard(lot.id, meta, env);
+  if (meta.media_file_id && ["photo", "video"].includes(meta.media_type)) {
+    const method = meta.media_type === "video" ? "sendVideo" : "sendPhoto";
+    const field = meta.media_type === "video" ? "video" : "photo";
+    const posted = await tg(env, method, { chat_id: lot.chat_id, [field]: meta.media_file_id, caption: text, parse_mode: "HTML", reply_markup: replyMarkup });
+    return { ...posted, _postType: meta.media_type };
+  }
+  const posted = await sendGiveawayPhoto(env, lot.chat_id, text, replyMarkup);
+  return { ...posted, _postType: posted._photo ? "photo" : "text" };
 }
 async function editGiveawayPost(env, lot, meta = {}) {
   if (!lot.message_id) return;
   const text = giveawayPostText(lot, meta, env);
   const replyMarkup = await giveawayKeyboard(lot.id, meta, env);
-  if (meta.post_type === "photo") return tg(env, "editMessageCaption", { chat_id: lot.chat_id, message_id: lot.message_id, caption: text, parse_mode: "HTML", reply_markup: replyMarkup });
+  if (meta.post_type !== "text") return tg(env, "editMessageCaption", { chat_id: lot.chat_id, message_id: lot.message_id, caption: text, parse_mode: "HTML", reply_markup: replyMarkup });
   return tg(env, "editMessageText", { chat_id: lot.chat_id, message_id: lot.message_id, text, parse_mode: "HTML", reply_markup: replyMarkup });
 }
 
@@ -1112,30 +1156,44 @@ async function getGiveawayMeta(env, id) {
   }
   return row;
 }
+async function getGiveawayStats(env, id) {
+  const [totals, recentHour, recentDay] = await Promise.all([
+    env.DB.prepare("SELECT COUNT(*) AS total, MIN(joined_at) AS first_join, MAX(joined_at) AS last_join FROM giveaway_entries WHERE giveaway_id=? AND valid=1").bind(id).first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM giveaway_entries WHERE giveaway_id=? AND valid=1 AND joined_at>=?").bind(id, now() - 3600).first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM giveaway_entries WHERE giveaway_id=? AND valid=1 AND joined_at>=?").bind(id, now() - 86400).first()
+  ]);
+  return { total: Number(totals?.total || 0), firstJoin: totals?.first_join || null, lastJoin: totals?.last_join || null, lastHour: Number(recentHour?.n || 0), lastDay: Number(recentDay?.n || 0) };
+}
 async function showGiveawayMenu(env, chatId, id) {
   const lot = await getGiveaway(env, id);
   if (!lot) return send(env, chatId, "🐬 Не нашёл такой розыгрыш. Обнови список командой /mylot.");
   const meta = await getGiveawayMeta(env, id) || {};
+  const stats = await getGiveawayStats(env, id);
   const published = Boolean(lot.message_id);
-  const finishLabel = lot.finish_mode === "participants" ? `при ${Number(lot.target_participants) || 0} участниках` : formatDate(lot.ends_at, env);
+  const finishLabel = lot.finish_mode === "participants" ? "при " + (Number(lot.target_participants) || 0) + " участниках" : formatDate(lot.ends_at, env);
   const colorLabel = ({ primary: "🔵 Синий", success: "🟢 Зелёный", danger: "🔴 Красный" })[meta.button_style] || "🔵 Синий";
   const requiredChannels = JSON.parse(lot.required_chats || "[]");
-  const text = `🐬 <b>Розыгрыш #${lot.id}</b>\nНазвание: <b>${esc(lot.prize)}</b>\nПобедителей: <b>${lot.winners_count}</b>\nПубликация: <b>${esc(formatDate(lot.starts_at, env))}</b>${published ? " (уже опубликован)" : " (запланирована)"}\nЗавершение: <b>${esc(finishLabel)}</b>\nОбязательных каналов: <b>${requiredChannels.length}</b>\nСтатус: <b>${lot.status === "active" ? "активен" : lot.status === "finished" ? "завершён" : "отменён"}</b>\nКнопка: ${esc(meta.button_text || "🎁 Участвовать")}\nЦвет: ${esc(colorLabel)}`;
+  const statusLabel = lot.status === "active" ? "активен" : lot.status === "finished" ? "завершён" : "отменён";
+  const text = "🐬 <b>Розыгрыш #" + lot.id + "</b>\nНазвание: <b>" + esc(lot.prize) + "</b>\nУчастников: <b>" + stats.total + "</b>\nПобедителей: <b>" + lot.winners_count + "</b>\nПубликация: <b>" + esc(formatDate(lot.starts_at, env)) + "</b>" + (published ? " (опубликован)" : " (запланирована)") + "\nЗавершение: <b>" + esc(finishLabel) + "</b>\nОбязательных каналов: <b>" + requiredChannels.length + "</b>\nСтатус: <b>" + statusLabel + "</b>\nКнопка: " + esc(meta.button_text || "🎁 Участвовать") + "\nЦвет: " + esc(colorLabel);
   const keyboard = [];
   if (lot.status === "active") {
-    keyboard.push([{ text: "✏️ Изменить текст / название", callback_data: `lot:edittext:${id}` }]);
-    keyboard.push([{ text: "🔤 Изменить текст кнопки", callback_data: `lot:editbutton:${id}` }]);
-    keyboard.push([{ text: "🎨 Изменить цвет кнопки", callback_data: `lot:colors:${id}` }]);
-    keyboard.push([{ text: "🏆 Изменить число победителей", callback_data: `lot:editwinners:${id}` }]);
-    if (!published) keyboard.push([{ text: "📅 Изменить дату публикации", callback_data: `lot:editstart:${id}` }]);
-    keyboard.push([{ text: "🔁 Изменить условие завершения", callback_data: `lot:finishmode:${id}` }]);
-    if (lot.finish_mode === "time") keyboard.push([{ text: "⏰ Изменить дату завершения", callback_data: `lot:editend:${id}` }]);
-    else keyboard.push([{ text: "👥 Изменить порог участников", callback_data: `lot:editparticipants:${id}` }]);
-    keyboard.push([{ text: "📢 Обязательные каналы", callback_data: `lot:editrequired:${id}` }]);
-    keyboard.push([{ text: "👀 Посмотреть участников", callback_data: `lot:participants:${id}` }]);
-    keyboard.push([{ text: "🏁 Завершить сейчас", callback_data: `lot:finish:${id}` }]);
+    keyboard.push([{ text: "✏️ Изменить название", callback_data: "lot:edittext:" + id }, { text: "📝 Изменить описание", callback_data: "lot:editdescription:" + id }]);
+    keyboard.push([{ text: "🔤 Изменить текст кнопки", callback_data: "lot:editbutton:" + id }]);
+    if (!published) keyboard.push([{ text: "🖼 Добавить / заменить медиа", callback_data: "lot:editmedia:" + id }]);
+    keyboard.push([{ text: "🎨 Цвет кнопки", callback_data: "lot:colors:" + id }, { text: "🏆 Победителей", callback_data: "lot:editwinners:" + id }]);
+    if (!published) keyboard.push([{ text: "📅 Дата публикации", callback_data: "lot:editstart:" + id }]);
+    keyboard.push([{ text: "🔁 Условие завершения", callback_data: "lot:finishmode:" + id }]);
+    if (lot.finish_mode === "time") keyboard.push([{ text: "⏰ Дата завершения", callback_data: "lot:editend:" + id }]);
+    else keyboard.push([{ text: "👥 Порог участников", callback_data: "lot:editparticipants:" + id }]);
+    keyboard.push([{ text: "📢 Обязательные каналы", callback_data: "lot:editrequired:" + id }]);
+    keyboard.push([{ text: "📊 Статистика", callback_data: "lot:stats:" + id }, { text: "👀 Участники", callback_data: "lot:participants:" + id + ":0" }]);
+    keyboard.push([{ text: "🏁 Завершить сейчас", callback_data: "lot:finish:" + id }]);
+    keyboard.push([{ text: "🛑 Отменить розыгрыш", callback_data: "lot:cancel:" + id }]);
+  } else {
+    keyboard.push([{ text: "📊 Статистика", callback_data: "lot:stats:" + id }]);
+    if (lot.status === "finished") keyboard.push([{ text: "👑 Посмотреть победителей", callback_data: "lot:winners:" + id }]);
   }
-  if (published) keyboard.push([{ text: "🎁 Обновить кнопку участия", callback_data: `lot:refreshapp:${id}` }]);
+  if (published && lot.status === "active") keyboard.push([{ text: "🎁 Обновить кнопку участия", callback_data: "lot:refreshapp:" + id }]);
   keyboard.push([{ text: "↩️ К списку", callback_data: "lot:list" }]);
   return send(env, chatId, text, { reply_markup: { inline_keyboard: keyboard } });
 }
@@ -1143,15 +1201,19 @@ async function beginLotEdit(env, query, type, id) {
   const lot = await getGiveaway(env, id);
   if (!lot || lot.status !== "active") return answerCb(env, query.id, "Этот розыгрыш уже недоступен для изменения.", true);
   if (type === "editstart" && lot.message_id) return answerCb(env, query.id, "Пост уже опубликован — время публикации изменить нельзя.", true);
+  if (type === "editmedia" && lot.message_id) return answerCb(env, query.id, "Медиа можно заменить до публикации розыгрыша.", true);
   const config = {
-    edittext: ["lot_text", "🐬 Напиши новый текст-название розыгрыша (до 180 символов):"],
+    edittext: ["lot_text", "🐬 Напиши новое название розыгрыша (до 180 символов):"],
+    editdescription: ["lot_description", "🐬 Напиши новое описание (до 400 символов). Чтобы убрать описание, напиши <code>нет</code>:"],
+    editmedia: ["lot_media", "🐬 Пришли новую фотографию или видео. Чтобы убрать своё медиа и использовать стандартную обложку DolphinHelp, напиши <code>нет</code>:"],
     editbutton: ["lot_button", "🐬 Напиши новый текст кнопки участия (от 1 до 50 символов):"],
     editwinners: ["lot_winners", "🐬 Напиши новое количество победителей от 1 до 100:"],
-    editstart: ["lot_start", `🐬 Пришли новую дату публикации в формате <code>дд.мм.гггг чч:мм</code> (${esc(getTimeZone(env))}):`],
-    editend: ["lot_end", `🐬 Пришли новую дату завершения в формате <code>дд.мм.гггг чч:мм</code> (${esc(getTimeZone(env))}):`],
+    editstart: ["lot_start", "🐬 Пришли новую дату публикации в формате <code>дд.мм.гггг чч:мм</code> (" + esc(getTimeZone(env)) + "):"],
+    editend: ["lot_end", "🐬 Пришли новую дату завершения в формате <code>дд.мм.гггг чч:мм</code> (" + esc(getTimeZone(env)) + "):"],
     editparticipants: ["lot_participants", "🐬 Напиши новый порог участников от 1 до 1 000 000:"],
     editrequired: ["lot_required", "🐬 Пришли @username или ID обязательных каналов через пробел/запятую (до 10). Напиши <code>нет</code>, чтобы убрать обязательную подписку. Бот должен быть администратором каждого канала:"]
   }[type];
+  if (!config) return answerCb(env, query.id, "Неизвестный параметр.", true);
   await saveWizard(env, query.from.id, config[0], { lot_id: Number(id) });
   await answerCb(env, query.id, "Жду новое значение в личном чате с ботом.");
   return send(env, query.from.id, config[1]);
@@ -1162,9 +1224,24 @@ async function processLotEditMessage(message, env, session, data, value) {
     await clearWizard(env, message.from.id);
     return send(env, message.chat.id, "🐬 Этот розыгрыш уже завершён или удалён. Вернись к списку через /mylot.");
   }
-  if (session.step === "lot_text") {
+  if (session.step === "lot_media" && lot.message_id) {
+    await clearWizard(env, message.from.id);
+    return send(env, message.chat.id, "🐬 Розыгрыш уже опубликован. Медиа можно менять до публикации.");
+  }
+  if (session.step === "lot_media") {
+    const photo = Array.isArray(message.photo) && message.photo.length ? message.photo[message.photo.length - 1] : null;
+    const video = message.video || null;
+    if (photo) await env.DB.prepare("UPDATE giveaway_meta SET media_type='photo',media_file_id=? WHERE giveaway_id=?").bind(photo.file_id, lot.id).run();
+    else if (video) await env.DB.prepare("UPDATE giveaway_meta SET media_type='video',media_file_id=? WHERE giveaway_id=?").bind(video.file_id, lot.id).run();
+    else if (["нет", "убрать", "удалить"].includes(value.toLowerCase())) await env.DB.prepare("UPDATE giveaway_meta SET media_type=NULL,media_file_id=NULL WHERE giveaway_id=?").bind(lot.id).run();
+    else return send(env, message.chat.id, "🐬 Пришли фотографию, видео или напиши <code>нет</code>.");
+  } else if (session.step === "lot_text") {
     if (value.length < 2 || value.length > 180) return send(env, message.chat.id, "🐬 Текст должен быть от 2 до 180 символов. Попробуй ещё раз:");
     await env.DB.prepare("UPDATE giveaways SET prize=? WHERE id=?").bind(value, lot.id).run();
+  } else if (session.step === "lot_description") {
+    if (value.length > 400) return send(env, message.chat.id, "🐬 Описание должно быть не длиннее 400 символов. Попробуй ещё раз:");
+    const description = ["нет", "убрать", "удалить"].includes(value.toLowerCase()) ? "" : value;
+    await env.DB.prepare("UPDATE giveaway_meta SET description=? WHERE giveaway_id=?").bind(description, lot.id).run();
   } else if (session.step === "lot_button") {
     if (value.length < 1 || value.length > 50) return send(env, message.chat.id, "🐬 Текст кнопки должен быть от 1 до 50 символов. Попробуй ещё раз:");
     await env.DB.prepare("UPDATE giveaway_meta SET button_text=? WHERE giveaway_id=?").bind(value, lot.id).run();
@@ -1195,10 +1272,15 @@ async function processLotEditMessage(message, env, session, data, value) {
   const updated = await getGiveaway(env, lot.id);
   if (updated.message_id) {
     const meta = await getGiveawayMeta(env, lot.id) || {};
-    await editGiveawayPost(env, updated, meta).catch(error => console.error("giveaway_edit_post", lot.id, String(error.message || error).slice(0,180)));
+    try { await editGiveawayPost(env, updated, meta); }
+    catch (error) {
+      console.error("giveaway_edit_post", lot.id, String(error.message || error).slice(0, 180));
+      return send(env, message.chat.id, "🐬 Настройки сохранены, но Telegram не смог обновить публикацию. Открой /mylot и проверь публикацию.");
+    }
   }
   return send(env, message.chat.id, "🐬 Розыгрыш #" + lot.id + " обновлён. Новые настройки уже сохранены!");
 }
+
 async function endGiveawayCommand(env, message, args) {
   const id = Number(args[0]);
   if (!Number.isInteger(id)) return send(env, message.chat.id, "🐬 Формат команды: <code>/end_giveaway ID</code>. Удобнее завершать через /mylot.");
@@ -1209,6 +1291,7 @@ async function endGiveawayCommand(env, message, args) {
 }
 
 async function startDrawSelection(env, message, args) {
+  if (!isAdmin(message.from.id)) return send(env, message.chat.id, "🐬 Управление выбором победителей доступно только организаторам.");
   if (args[0]) {
     const id = Number(args[0]);
     const lot = await getGiveaway(env, id);
@@ -1225,13 +1308,15 @@ async function showDrawParticipants(env, chatId, id, page) {
   const lot = await getGiveaway(env, id);
   if (!lot || lot.status !== "active") return send(env, chatId, "🐬 Розыгрыш уже завершён или не найден.");
   const meta = await getGiveawayMeta(env, id) || {};
-  const entries = await env.DB.prepare("SELECT user_id,username,display_name FROM giveaway_entries WHERE giveaway_id=? AND valid=1 ORDER BY joined_at ASC LIMIT 500").bind(id).all();
-  if (!entries.results.length) return send(env, chatId, `🐬 В розыгрыше #${id} пока нет участников.`);
+  const countRow = await env.DB.prepare("SELECT COUNT(*) AS n FROM giveaway_entries WHERE giveaway_id=? AND valid=1").bind(id).first();
+  const totalParticipants = Number(countRow?.n || 0);
+  if (!totalParticipants) return send(env, chatId, `🐬 В розыгрыше #${id} пока нет участников.`);
   const selected = JSON.parse(meta.selected_winners_json || "[]").map(String);
   const perPage = 15;
-  const pageCount = Math.max(1, Math.ceil(entries.results.length / perPage));
+  const pageCount = Math.max(1, Math.ceil(totalParticipants / perPage));
   const safePage = Math.min(Math.max(0, Number(page) || 0), pageCount - 1);
-  const current = entries.results.slice(safePage * perPage, (safePage + 1) * perPage);
+  const entries = await env.DB.prepare("SELECT user_id,username,display_name FROM giveaway_entries WHERE giveaway_id=? AND valid=1 ORDER BY joined_at ASC LIMIT ? OFFSET ?").bind(id, perPage, safePage * perPage).all();
+  const current = entries.results;
   const keyboard = current.map((entry) => [{
     text: `${selected.includes(String(entry.user_id)) ? "✅" : "▫️"} ${String(entry.display_name).slice(0, 36)}${entry.username ? ` (@${entry.username})` : ""}`,
     callback_data: `dr:pick:${id}:${entry.user_id}:${safePage}`
@@ -1241,8 +1326,9 @@ async function showDrawParticipants(env, chatId, id, page) {
   controls.push({ text: `${safePage + 1}/${pageCount}`, callback_data: `dr:page:${id}:${safePage}` });
   if (safePage + 1 < pageCount) controls.push({ text: "➡️", callback_data: `dr:page:${id}:${safePage + 1}` });
   keyboard.push(controls);
+  keyboard.push([{ text: "♻️ Сбросить выбор", callback_data: `dr:clear:${id}` }]);
   keyboard.push([{ text: "✅ Сохранить выбор", callback_data: `dr:done:${id}` }]);
-  return send(env, chatId, `🐬 <b>Тихий выбор — розыгрыш #${id}</b>\nВсего участников: ${entries.results.length}\nНужно выбрать победителей: <b>${lot.winners_count}</b>\nУже выбрано: <b>${selected.length}</b>\n\nНажимай на участников, чтобы добавить или убрать отметку. Выбор увидят только организаторы.`, { reply_markup: { inline_keyboard: keyboard } });
+  return send(env, chatId, `🐬 <b>Тихий выбор — розыгрыш #${id}</b>\nВсего участников: ${totalParticipants}\nНужно выбрать победителей: <b>${lot.winners_count}</b>\nУже выбрано: <b>${selected.length}</b>\n\nНажимай на участников, чтобы добавить или убрать отметку. Выбор увидят только организаторы.`, { reply_markup: { inline_keyboard: keyboard } });
 }
 async function toggleDrawWinner(env, query, id, userId, page) {
   const lot = await getGiveaway(env, id);
@@ -1316,7 +1402,7 @@ async function handleCallback(query, env) {
     payload.button_style = style;
     await saveWizard(env, userId, "button_text", payload);
     await answerCb(env, query.id, `Цвет сохранён: ${style === "primary" ? "синий" : style === "success" ? "зелёный" : "красный"}.`);
-    return send(env, userId, "🐬 <b>3/8. Какой текст написать на кнопке участия?</b>\nНапример: 🎁 Участвовать или 🐬 Я в деле");
+    return send(env, userId, "🐬 <b>5/11. Какой текст написать на кнопке участия?</b>\nНапример: 🎁 Участвовать или 🐬 Я в деле");
   }
   if (data === "wiz:publish:now" || data === "wiz:publish:schedule") {
     const session = await getWizard(env, userId);
@@ -1357,12 +1443,12 @@ async function handleCallback(query, env) {
       payload.finish_mode = "time";
       await saveWizard(env, userId, "ends_at", payload);
       await answerCb(env, query.id, "Выбрано завершение по времени.");
-      return send(env, userId, `🐬 <b>7/8. Когда завершить розыгрыш?</b>\nВведи дату в формате <code>дд.мм.гггг чч:мм</code>.\nПример через день: <code>${formatDate(Math.max(now() + 86400, Number(payload.starts_at) + 3600), env)}</code>. Часовой пояс: <code>${esc(getTimeZone(env))}</code>.`);
+      return send(env, userId, `🐬 <b>9/11. Когда завершить розыгрыш?</b>\nВведи дату в формате <code>дд.мм.гггг чч:мм</code>.\nПример через день: <code>${formatDate(Math.max(now() + 86400, Number(payload.starts_at) + 3600), env)}</code>. Часовой пояс: <code>${esc(getTimeZone(env))}</code>.`);
     }
     payload.finish_mode = "participants";
     await saveWizard(env, userId, "target_participants", payload);
     await answerCb(env, query.id, "Выбрано завершение по количеству участников.");
-    return send(env, userId, "🐬 <b>7/8. Сколько человек должны нажать «Участвовать»?</b>\nНапиши число от 1 до 1 000 000. Когда будет достигнут этот порог, я автоматически завершу розыгрыш и опубликую результаты.");
+    return send(env, userId, "🐬 <b>9/11. Сколько человек должны нажать «Участвовать»?</b>\nНапиши число от 1 до 1 000 000. Когда будет достигнут этот порог, я автоматически завершу розыгрыш и опубликую результаты.");
   }
   if (data === "lot:list") {
     await answerCb(env, query.id, "Открываю список.");
@@ -1373,7 +1459,7 @@ async function handleCallback(query, env) {
     await answerCb(env, query.id, "Настройки розыгрыша.");
     return showGiveawayMenu(env, query.from.id, Number(match[1]));
   }
-  match = /^lot:(edittext|editbutton|editwinners|editstart|editend|editparticipants|editrequired):(\d+)$/.exec(data);
+  match = /^lot:(edittext|editdescription|editmedia|editbutton|editwinners|editstart|editend|editparticipants|editrequired):(\d+)$/.exec(data);
   if (match) return beginLotEdit(env, query, match[1], Number(match[2]));
   match = /^lot:refreshapp:([0-9]+)$/.exec(data);
   if (match) {
@@ -1422,12 +1508,80 @@ async function handleCallback(query, env) {
     await answerCb(env, query.id, "Цвет кнопки сохранён.");
     return send(env, query.from.id, `🐬 Цвет кнопки розыгрыша #${lot.id} обновлён!`);
   }
-  match = /^lot:participants:(\d+)$/.exec(data);
+  match = /^lot:stats:(\d+)$/.exec(data);
   if (match) {
-    await answerCb(env, query.id, "Собираю список участников.");
-    const rows = await env.DB.prepare("SELECT display_name,username FROM giveaway_entries WHERE giveaway_id=? AND valid=1 ORDER BY joined_at ASC LIMIT 50").bind(Number(match[1])).all();
-    const list = rows.results.map((row, i) => `${i + 1}. ${esc(row.display_name)}${row.username ? ` (@${esc(row.username)})` : ""}`).join("\n");
-    return send(env, query.from.id, `🐬 <b>Участники розыгрыша #${match[1]}</b>\n${list || "Пока участников нет."}`);
+    const id = Number(match[1]);
+    const lot = await getGiveaway(env, id);
+    if (!lot) return answerCb(env, query.id, "Розыгрыш не найден.", true);
+    const stats = await getGiveawayStats(env, id);
+    await answerCb(env, query.id, "Статистика готова.");
+    const body = "📊 <b>Статистика розыгрыша #" + id + "</b>\n🎁 Приз: <b>" + esc(lot.prize) + "</b>\n👥 Всего участников: <b>" + stats.total + "</b>\n🕐 За последний час: <b>" + stats.lastHour + "</b>\n📅 За последние сутки: <b>" + stats.lastDay + "</b>\nПервый участник: " + (stats.firstJoin ? esc(formatDate(stats.firstJoin, env)) : "—") + "\nПоследний участник: " + (stats.lastJoin ? esc(formatDate(stats.lastJoin, env)) : "—") + "\nСтатус: <b>" + lot.status + "</b>";
+    return send(env, query.from.id, body, { reply_markup: { inline_keyboard: [[{ text: "👀 Открыть список участников", callback_data: "lot:participants:" + id + ":0" }], [{ text: "↩️ К розыгрышу", callback_data: "lot:view:" + id }]] } });
+  }
+  match = /^lot:participants:(\d+)(?::(\d+))?$/.exec(data);
+  if (match) {
+    const id = Number(match[1]);
+    const page = Number(match[2] || 0);
+    const lot = await getGiveaway(env, id);
+    if (!lot) return answerCb(env, query.id, "Розыгрыш не найден.", true);
+    const stats = await getGiveawayStats(env, id);
+    const pageSize = 20;
+    const pageCount = Math.max(1, Math.ceil(stats.total / pageSize));
+    const safePage = Math.min(Math.max(0, page), pageCount - 1);
+    const rows = await env.DB.prepare("SELECT user_id,display_name,username,joined_at FROM giveaway_entries WHERE giveaway_id=? AND valid=1 ORDER BY joined_at ASC LIMIT ? OFFSET ?").bind(id, pageSize, safePage * pageSize).all();
+    const list = rows.results.map((row, i) => (safePage * pageSize + i + 1) + '. <a href="tg://user?id=' + esc(row.user_id) + '">' + esc(row.display_name) + '</a>' + (row.username ? " (@" + esc(row.username) + ")" : "") + " <i>— " + esc(formatDate(row.joined_at, env)) + "</i>").join("\n");
+    const keyboard = [];
+    const controls = [];
+    if (safePage > 0) controls.push({ text: "⬅️", callback_data: "lot:participants:" + id + ":" + (safePage - 1) });
+    controls.push({ text: (safePage + 1) + "/" + pageCount, callback_data: "lot:participants:" + id + ":" + safePage });
+    if (safePage + 1 < pageCount) controls.push({ text: "➡️", callback_data: "lot:participants:" + id + ":" + (safePage + 1) });
+    keyboard.push(controls);
+    keyboard.push([{ text: "📊 Статистика", callback_data: "lot:stats:" + id }, { text: "↩️ К розыгрышу", callback_data: "lot:view:" + id }]);
+    await answerCb(env, query.id, "Страница " + (safePage + 1) + " из " + pageCount);
+    return send(env, query.from.id, "👥 <b>Участники розыгрыша #" + id + "</b>\nВсего: <b>" + stats.total + "</b>\n\n" + (list || "Пока участников нет."), { reply_markup: { inline_keyboard: keyboard } });
+  }
+  match = /^lot:winners:(\d+)(?::(\d+))?$/.exec(data);
+  if (match) {
+    const lot = await getGiveaway(env, Number(match[1]));
+    if (!lot || lot.status !== "finished") return answerCb(env, query.id, "Результаты ещё не готовы.", true);
+    const winners = JSON.parse(lot.result_json || "[]");
+    const pageSize = 25;
+    const pageCount = Math.max(1, Math.ceil(winners.length / pageSize));
+    const page = Math.min(Math.max(0, Number(match[2] || 0), 0), pageCount - 1);
+    const shown = winners.slice(page * pageSize, (page + 1) * pageSize);
+    const list = shown.map((winner, i) => (page * pageSize + i + 1) + '. <a href="tg://user?id=' + esc(winner.user_id) + '">' + esc(winner.display_name || "Участник") + "</a>" + (winner.username ? " (@" + esc(winner.username) + ")" : "")).join("\n");
+    const keyboard = [];
+    const controls = [];
+    if (page > 0) controls.push({ text: "⬅️", callback_data: "lot:winners:" + lot.id + ":" + (page - 1) });
+    controls.push({ text: (page + 1) + "/" + pageCount, callback_data: "lot:winners:" + lot.id + ":" + page });
+    if (page + 1 < pageCount) controls.push({ text: "➡️", callback_data: "lot:winners:" + lot.id + ":" + (page + 1) });
+    keyboard.push(controls);
+    keyboard.push([{ text: "↩️ К розыгрышу", callback_data: "lot:view:" + lot.id }]);
+    await answerCb(env, query.id, "Победители загружены.");
+    return send(env, query.from.id, "🏆 <b>Победители розыгрыша #" + lot.id + "</b>\nСтраница " + (page + 1) + " из " + pageCount + "\n\n" + (list || "Победителей нет."), { reply_markup: { inline_keyboard: keyboard } });
+  }
+  match = /^lot:cancel:(\d+)$/.exec(data);
+  if (match) {
+    const lot = await getGiveaway(env, Number(match[1]));
+    if (!lot || lot.status !== "active") return answerCb(env, query.id, "Розыгрыш уже не активен.", true);
+    await answerCb(env, query.id, "Подтверди отмену.");
+    return send(env, query.from.id, "🛑 <b>Отменить розыгрыш #" + lot.id + "?</b>\nУчастники больше не смогут присоединиться, итоги не будут опубликованы. Действие необратимо.", { reply_markup: { inline_keyboard: [[{ text: "Да, отменить", callback_data: "lot:cancelconfirm:" + lot.id }, { text: "Нет, оставить", callback_data: "lot:view:" + lot.id }]] } });
+  }
+  match = /^lot:cancelconfirm:(\d+)$/.exec(data);
+  if (match) {
+    const lot = await getGiveaway(env, Number(match[1]));
+    if (!lot || lot.status !== "active") return answerCb(env, query.id, "Розыгрыш уже не активен.", true);
+    const changed = await env.DB.prepare("UPDATE giveaways SET status='cancelled' WHERE id=? AND status='active'").bind(lot.id).run();
+    if (!changed.meta.changes) return answerCb(env, query.id, "Розыгрыш уже изменён.", true);
+    if (lot.message_id) {
+      const meta = await getGiveawayMeta(env, lot.id) || {};
+      const cancelledText = "<b>🛑 РОЗЫГРЫШ #" + lot.id + " ОТМЕНЁН</b>\n\n🎁 " + esc(lot.prize) + "\n\nОрганизатор отменил розыгрыш. Участие больше недоступно.";
+      const method = meta.post_type === "text" ? "editMessageText" : "editMessageCaption";
+      const field = meta.post_type === "text" ? "text" : "caption";
+      await tg(env, method, { chat_id: lot.chat_id, message_id: lot.message_id, [field]: cancelledText, parse_mode: "HTML", reply_markup: { inline_keyboard: [] } }).catch(error => console.error("giveaway_cancel_post", lot.id, String(error.message || error).slice(0, 160)));
+    }
+    await answerCb(env, query.id, "Розыгрыш отменён.");
+    return send(env, query.from.id, "🛑 Розыгрыш #" + lot.id + " отменён. Публикация больше не принимает участников.");
   }
   match = /^lot:finish:(\d+)$/.exec(data);
   if (match) {
@@ -1443,6 +1597,14 @@ async function handleCallback(query, env) {
   }
   match = /^dr:pick:(\d+):(\d+):(\d+)$/.exec(data);
   if (match) return toggleDrawWinner(env, query, Number(match[1]), match[2], Number(match[3]));
+  match = /^dr:clear:(\d+)$/.exec(data);
+  if (match) {
+    const lot = await getGiveaway(env, Number(match[1]));
+    if (!lot || lot.status !== "active") return answerCb(env, query.id, "Розыгрыш уже завершён.", true);
+    await env.DB.prepare("UPDATE giveaway_meta SET selected_winners_json='[]' WHERE giveaway_id=?").bind(lot.id).run();
+    await answerCb(env, query.id, "Выбор сброшен. Теперь отметь других участников.");
+    return showDrawParticipants(env, query.message.chat.id, lot.id, 0);
+  }
   match = /^dr:done:(\d+)$/.exec(data);
   if (match) return confirmDrawSelection(env, query, Number(match[1]));
   return answerCb(env, query.id, "Неизвестное действие.", true);
@@ -1454,7 +1616,7 @@ async function publishGiveaway(env, lot) {
   const meta = await getGiveawayMeta(env, current.id) || {};
   const post = await sendGiveawayPost(env, current, meta);
   const saved = await env.DB.prepare("UPDATE giveaways SET message_id=? WHERE id=? AND message_id IS NULL").bind(post.message_id, current.id).run();
-  if (saved.meta.changes) await env.DB.prepare("UPDATE giveaway_meta SET published=1,post_type=? WHERE giveaway_id=?").bind(post._photo ? "photo" : "text", current.id).run();
+  if (saved.meta.changes) await env.DB.prepare("UPDATE giveaway_meta SET published=1,post_type=? WHERE giveaway_id=?").bind(post._postType || (post._photo ? "photo" : "text"), current.id).run();
 }
 function randomIndex(max) {
   const range = 0x100000000;
@@ -1486,25 +1648,23 @@ async function finishGiveaway(env, lot, manual = false) {
     winners = [];
     while (pool.length && winners.length < current.winners_count) winners.push(pool.splice(randomIndex(pool.length), 1)[0]);
   }
+  const totalParticipants = entries.results.length;
   const resultJson = JSON.stringify(winners);
-  const claimed = await env.DB.prepare("UPDATE giveaways SET status='finished',result_json=? WHERE id=? AND status='active'").bind(resultJson, current.id).run();
-  if (!claimed.meta.changes) return;
-
   const pageSize = 30;
   const pages = [];
   for (let offset = 0; offset < winners.length; offset += pageSize) {
     pages.push(winners.slice(offset, offset + pageSize).map((winner, index) => {
       const place = offset + index + 1;
-      const name = esc(String(winner.display_name || "Участник").replace(/[\\r\n]/g, " ").slice(0, 48));
-      const username = winner.username ? " / @" + esc(String(winner.username).replace(/[\\r\n]/g, " ").slice(0, 32)) : "";
-      return `${place}. ${name}${username}`;
+      const name = esc(String(winner.display_name || "Участник").replace(/[\r\n]/g, " ").slice(0, 48));
+      const username = winner.username ? " / @" + esc(String(winner.username).replace(/[\r\n]/g, " ").slice(0, 32)) : "";
+      return place + '. <a href="tg://user?id=' + esc(winner.user_id) + '">' + name + "</a>" + username;
     }).join("\n"));
   }
   const totalPages = Math.max(1, pages.length);
   const firstPage = pages[0] || "Победителей нет.";
   const resultsText = winners.length
-    ? `<b>🐬 Результаты розыгрыша #${current.id}</b>\n🎁 Приз: <b>${esc(current.prize)}</b>\n\n<b>Победители:</b>\n${firstPage}${totalPages > 1 ? `\n\n<i>Часть 1 из ${totalPages}. Продолжение ниже.</i>` : ""}\n\nПоздравляем победителей! А всем остальным спасибо за участие — впереди ещё много розыгрышей. 🐬`
-    : `<b>🐬 Розыгрыш #${current.id} завершён</b>\n🎁 Приз: <b>${esc(current.prize)}</b>\n\nУчастников не оказалось, поэтому победители не определены. Спасибо, что заглянули! 🐬`;
+    ? "<b>🐬 Результаты розыгрыша #" + current.id + "</b>\n🎁 Приз: <b>" + esc(current.prize) + "</b>\n👥 Участников: <b>" + totalParticipants + "</b>\n🏆 Победителей: <b>" + winners.length + "</b>\n\n<b>Список победителей:</b>\n" + firstPage + (totalPages > 1 ? "\n\n<i>Часть 1 из " + totalPages + ". Продолжение ниже.</i>" : "") + "\n\nПоздравляем победителей! А всем остальным спасибо за участие — впереди ещё много розыгрышей. 🐬"
+    : "<b>🐬 Розыгрыш #" + current.id + " завершён</b>\n🎁 Приз: <b>" + esc(current.prize) + "</b>\n👥 Участников: <b>" + totalParticipants + "</b>\n\nУчастников оказалось недостаточно, чтобы определить победителей. Спасибо, что заглянули! 🐬";
 
   let resultPost;
   try {
@@ -1527,7 +1687,7 @@ async function finishGiveaway(env, lot, manual = false) {
   if (current.message_id) {
     const metaNow = await getGiveawayMeta(env, current.id) || meta;
     const finishedCaption = `<b>🐬 Розыгрыш #${current.id} завершён</b>\n\n🎁 ${esc(current.prize)}\n\nРезультаты опубликованы отдельным сообщением. Спасибо за участие! 🐬`;
-    if (metaNow.post_type === "photo") {
+    if (metaNow.post_type !== "text") {
       await tg(env, "editMessageCaption", { chat_id: current.chat_id, message_id: current.message_id, caption: finishedCaption, parse_mode: "HTML", reply_markup: { inline_keyboard: [] } }).catch(() => {});
     } else {
       await tg(env, "editMessageText", { chat_id: current.chat_id, message_id: current.message_id, text: finishedCaption, parse_mode: "HTML", reply_markup: { inline_keyboard: [] } }).catch(() => {});
