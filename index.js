@@ -816,7 +816,7 @@ async function configureCasino(env, message, args) {
       "Ставка: " + settings.min_bet + "–" + settings.max_bet + " ⭐; пополнение: " + settings.min_topup + "–" + settings.max_topup + " XTR\n" +
       "Монетка: " + (settings.flip_enabled ? "ON" : "OFF") + " / x" + settings.flip_mult + "\nКубик: " + (settings.dice_enabled ? "ON" : "OFF") + " / x" + settings.dice_mult +
       "\nСлоты: " + (settings.slots_enabled ? "ON" : "OFF") + " / пара x" + settings.pair_mult + ", тройка x" + settings.triple_mult + ", 🐬 x" + settings.jackpot_mult +
-      "\n\n<code>/casinoadmin on|off</code>\n<code>/casinoadmin minbet 5</code> / <code>maxbet 1000</code>\n<code>/casinoadmin mintopup 10</code> / <code>maxtopup 10000</code>\n<code>/casinoadmin game flip|dice|slots on|off</code>\n<code>/casinoadmin payout flip|dice|pair|triple|jackpot 1.9</code>\n<code>/casinoadmin chat on|off</code> — в текущей группе\n<code>/casinoadmin chat -100123456 on</code> — из лички");
+      "\n\n<code>/casinoadmin on|off</code>\n<code>/casinoadmin minbet 5</code> / <code>maxbet 1000</code>\n<code>/casinoadmin mintopup 10</code> / <code>maxtopup 10000</code>\n<code>/casinoadmin game flip|dice|slots on|off</code>\n<code>/casinoadmin payout flip|dice|pair|triple|jackpot 1.9</code>\n<code>/casinoadmin credit|debit user_id amount причина</code>\n<code>/casinoadmin chat on|off</code> — в текущей группе\n<code>/casinoadmin chat -100123456 on</code> — из лички");
   }
   if (action === "on" || action === "off") {
     await setCasinoSetting(env, "enabled", action === "on" ? 1 : 0);
@@ -868,6 +868,26 @@ async function configureCasino(env, message, args) {
     await env.DB.prepare("INSERT INTO casino_chat_settings(chat_id,enabled,updated_at) VALUES(?,?,?) ON CONFLICT(chat_id) DO UPDATE SET enabled=excluded.enabled,updated_at=excluded.updated_at")
       .bind(chatId, enabled === "on" ? 1 : 0, now()).run();
     return send(env, message.chat.id, "✅ Казино в чате <code>" + esc(chatId) + "</code>: <b>" + enabled.toUpperCase() + "</b>.");
+  }
+  if (action === "credit" || action === "debit") {
+    const target = String(args[1] || "");
+    const amount = Number(args[2]);
+    const reason = args.slice(3).join(" ").slice(0, 120);
+    if (!/^\d{5,20}$/.test(target) || !Number.isSafeInteger(amount) || amount < 1 || amount > 100000) {
+      return send(env, message.chat.id, "🐬 Формат: <code>/casinoadmin credit 123456789 50 причина</code> или <code>/casinoadmin debit 123456789 50 причина</code>.");
+    }
+    await getCasinoBalance(env, target);
+    const delta = action === "credit" ? amount : -amount;
+    const reference = "admin:" + action + ":" + target + ":" + now() + ":" + Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(16).padStart(2, "0")).join("");
+    const results = await env.DB.batch([
+      env.DB.prepare("UPDATE casino_wallets SET balance=balance+?,updated_at=? WHERE user_id=? AND balance>=?")
+        .bind(delta, now(), target, action === "debit" ? amount : 0),
+      env.DB.prepare("INSERT OR IGNORE INTO casino_ledger(user_id,delta,kind,reference,details,created_at) SELECT ?,?,'admin',?,?,? WHERE changes()=1")
+        .bind(target, delta, reference, (reason || "Изменение администратором") + "; admin=" + String(message.from.id), now())
+    ]);
+    if (!Number(results?.[0]?.meta?.changes || 0)) return send(env, message.chat.id, "🐬 Недостаточно средств на балансе пользователя, списание не выполнено.");
+    const balance = await getCasinoBalance(env, target);
+    return send(env, message.chat.id, "✅ Баланс <code>" + target + "</code> изменён на <b>" + (delta > 0 ? "+" : "") + delta + " игровых ⭐</b>. Новый баланс: <b>" + balance + "</b>.");
   }
   if (action === "stats") {
     const totals = await env.DB.prepare("SELECT COUNT(*) AS rounds,COALESCE(SUM(bet),0) AS wagered,COALESCE(SUM(payout),0) AS paid FROM casino_rounds").first();
