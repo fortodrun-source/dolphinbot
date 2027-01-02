@@ -1156,30 +1156,44 @@ async function getGiveawayMeta(env, id) {
   }
   return row;
 }
+async function getGiveawayStats(env, id) {
+  const [totals, recentHour, recentDay] = await Promise.all([
+    env.DB.prepare("SELECT COUNT(*) AS total, MIN(joined_at) AS first_join, MAX(joined_at) AS last_join FROM giveaway_entries WHERE giveaway_id=? AND valid=1").bind(id).first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM giveaway_entries WHERE giveaway_id=? AND valid=1 AND joined_at>=?").bind(id, now() - 3600).first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM giveaway_entries WHERE giveaway_id=? AND valid=1 AND joined_at>=?").bind(id, now() - 86400).first()
+  ]);
+  return { total: Number(totals?.total || 0), firstJoin: totals?.first_join || null, lastJoin: totals?.last_join || null, lastHour: Number(recentHour?.n || 0), lastDay: Number(recentDay?.n || 0) };
+}
 async function showGiveawayMenu(env, chatId, id) {
   const lot = await getGiveaway(env, id);
   if (!lot) return send(env, chatId, "🐬 Не нашёл такой розыгрыш. Обнови список командой /mylot.");
   const meta = await getGiveawayMeta(env, id) || {};
+  const stats = await getGiveawayStats(env, id);
   const published = Boolean(lot.message_id);
-  const finishLabel = lot.finish_mode === "participants" ? `при ${Number(lot.target_participants) || 0} участниках` : formatDate(lot.ends_at, env);
+  const finishLabel = lot.finish_mode === "participants" ? "при " + (Number(lot.target_participants) || 0) + " участниках" : formatDate(lot.ends_at, env);
   const colorLabel = ({ primary: "🔵 Синий", success: "🟢 Зелёный", danger: "🔴 Красный" })[meta.button_style] || "🔵 Синий";
   const requiredChannels = JSON.parse(lot.required_chats || "[]");
-  const text = `🐬 <b>Розыгрыш #${lot.id}</b>\nНазвание: <b>${esc(lot.prize)}</b>\nПобедителей: <b>${lot.winners_count}</b>\nПубликация: <b>${esc(formatDate(lot.starts_at, env))}</b>${published ? " (уже опубликован)" : " (запланирована)"}\nЗавершение: <b>${esc(finishLabel)}</b>\nОбязательных каналов: <b>${requiredChannels.length}</b>\nСтатус: <b>${lot.status === "active" ? "активен" : lot.status === "finished" ? "завершён" : "отменён"}</b>\nКнопка: ${esc(meta.button_text || "🎁 Участвовать")}\nЦвет: ${esc(colorLabel)}`;
+  const statusLabel = lot.status === "active" ? "активен" : lot.status === "finished" ? "завершён" : "отменён";
+  const text = "🐬 <b>Розыгрыш #" + lot.id + "</b>\nНазвание: <b>" + esc(lot.prize) + "</b>\nУчастников: <b>" + stats.total + "</b>\nПобедителей: <b>" + lot.winners_count + "</b>\nПубликация: <b>" + esc(formatDate(lot.starts_at, env)) + "</b>" + (published ? " (опубликован)" : " (запланирована)") + "\nЗавершение: <b>" + esc(finishLabel) + "</b>\nОбязательных каналов: <b>" + requiredChannels.length + "</b>\nСтатус: <b>" + statusLabel + "</b>\nКнопка: " + esc(meta.button_text || "🎁 Участвовать") + "\nЦвет: " + esc(colorLabel);
   const keyboard = [];
   if (lot.status === "active") {
-    keyboard.push([{ text: "✏️ Изменить текст / название", callback_data: `lot:edittext:${id}` }]);
-    keyboard.push([{ text: "🔤 Изменить текст кнопки", callback_data: `lot:editbutton:${id}` }]);
-    keyboard.push([{ text: "🎨 Изменить цвет кнопки", callback_data: `lot:colors:${id}` }]);
-    keyboard.push([{ text: "🏆 Изменить число победителей", callback_data: `lot:editwinners:${id}` }]);
-    if (!published) keyboard.push([{ text: "📅 Изменить дату публикации", callback_data: `lot:editstart:${id}` }]);
-    keyboard.push([{ text: "🔁 Изменить условие завершения", callback_data: `lot:finishmode:${id}` }]);
-    if (lot.finish_mode === "time") keyboard.push([{ text: "⏰ Изменить дату завершения", callback_data: `lot:editend:${id}` }]);
-    else keyboard.push([{ text: "👥 Изменить порог участников", callback_data: `lot:editparticipants:${id}` }]);
-    keyboard.push([{ text: "📢 Обязательные каналы", callback_data: `lot:editrequired:${id}` }]);
-    keyboard.push([{ text: "👀 Посмотреть участников", callback_data: `lot:participants:${id}` }]);
-    keyboard.push([{ text: "🏁 Завершить сейчас", callback_data: `lot:finish:${id}` }]);
+    keyboard.push([{ text: "✏️ Изменить название", callback_data: "lot:edittext:" + id }, { text: "📝 Изменить описание", callback_data: "lot:editdescription:" + id }]);
+    keyboard.push([{ text: "🔤 Изменить текст кнопки", callback_data: "lot:editbutton:" + id }]);
+    if (!published) keyboard.push([{ text: "🖼 Добавить / заменить медиа", callback_data: "lot:editmedia:" + id }]);
+    keyboard.push([{ text: "🎨 Цвет кнопки", callback_data: "lot:colors:" + id }, { text: "🏆 Победителей", callback_data: "lot:editwinners:" + id }]);
+    if (!published) keyboard.push([{ text: "📅 Дата публикации", callback_data: "lot:editstart:" + id }]);
+    keyboard.push([{ text: "🔁 Условие завершения", callback_data: "lot:finishmode:" + id }]);
+    if (lot.finish_mode === "time") keyboard.push([{ text: "⏰ Дата завершения", callback_data: "lot:editend:" + id }]);
+    else keyboard.push([{ text: "👥 Порог участников", callback_data: "lot:editparticipants:" + id }]);
+    keyboard.push([{ text: "📢 Обязательные каналы", callback_data: "lot:editrequired:" + id }]);
+    keyboard.push([{ text: "📊 Статистика", callback_data: "lot:stats:" + id }, { text: "👀 Участники", callback_data: "lot:participants:" + id + ":0" }]);
+    keyboard.push([{ text: "🏁 Завершить сейчас", callback_data: "lot:finish:" + id }]);
+    keyboard.push([{ text: "🛑 Отменить розыгрыш", callback_data: "lot:cancel:" + id }]);
+  } else {
+    keyboard.push([{ text: "📊 Статистика", callback_data: "lot:stats:" + id }]);
+    if (lot.status === "finished") keyboard.push([{ text: "👑 Посмотреть победителей", callback_data: "lot:winners:" + id }]);
   }
-  if (published) keyboard.push([{ text: "🎁 Обновить кнопку участия", callback_data: `lot:refreshapp:${id}` }]);
+  if (published && lot.status === "active") keyboard.push([{ text: "🎁 Обновить кнопку участия", callback_data: "lot:refreshapp:" + id }]);
   keyboard.push([{ text: "↩️ К списку", callback_data: "lot:list" }]);
   return send(env, chatId, text, { reply_markup: { inline_keyboard: keyboard } });
 }
